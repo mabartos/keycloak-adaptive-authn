@@ -16,6 +16,7 @@
  */
 package io.github.mabartos.spi.evaluator;
 
+import io.github.mabartos.level.Trust;
 import org.keycloak.Config;
 import org.keycloak.models.KeycloakSessionFactory;
 import org.keycloak.provider.ConfiguredProvider;
@@ -61,6 +62,7 @@ public interface RiskEvaluatorFactory extends ProviderFactory<RiskEvaluator>, En
                 .label(getName() + " Trust Level")
                 .helpText(TRUST_CONFIG + ".tooltip")
                 .type(ProviderConfigProperty.STRING_TYPE)
+                .defaultValue(Trust.FULL)
                 .add()
                 .build();
     }
