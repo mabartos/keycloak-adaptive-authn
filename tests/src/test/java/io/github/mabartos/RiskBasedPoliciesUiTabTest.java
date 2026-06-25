@@ -51,4 +51,28 @@ public class RiskBasedPoliciesUiTabTest {
             assertTrue(EvaluatorUtils.isEvaluatorEnabled(realm, BrowserRiskEvaluator.class));
         });
     }
+
+    @Test
+    public void preservesAdminChangesOnRepeatedSaves() {
+        runOnServer.run(session -> {
+            var realm = session.realms().getRealmByName("adaptive");
+            var model = realm.getComponentsStream(realm.getId(), UiTabProvider.class.getName())
+                    .filter(component -> "Risk-based policies".equals(component.getProviderId()))
+                    .findFirst().orElseThrow();
+            var enabled = isEnabledConfig(BrowserRiskEvaluator.class);
+            var trust = getTrustConfig(BrowserRiskEvaluator.class);
+            model.getConfig().putSingle(enabled, "false");
+            model.getConfig().putSingle(trust, "0.75");
+            realm.updateComponent(model);
+            assertFalse(EvaluatorUtils.isEvaluatorEnabled(realm, BrowserRiskEvaluator.class));
+            assertEquals("0.75", realm.getAttribute(trust));
+
+            var updated = realm.getComponent(model.getId());
+            updated.getConfig().putSingle(enabled, "true");
+            updated.getConfig().putSingle(trust, "0.5");
+            realm.updateComponent(updated);
+            assertEquals("true", realm.getAttribute(enabled));
+            assertEquals("0.5", realm.getAttribute(trust));
+        });
+    }
 }
