@@ -31,13 +31,8 @@ import org.keycloak.models.UserModel;
 import org.keycloak.models.utils.KeycloakModelUtils;
 
 import java.time.Duration;
-import java.time.Instant;
-import java.util.Map;
+import java.util.LinkedHashSet;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.StructuredTaskScope;
-import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 import static io.github.mabartos.engine.core.DefaultVTRiskEngineFactory.DEFAULT_EVALUATOR_RETRIES;
@@ -46,7 +41,16 @@ import static io.github.mabartos.engine.core.DefaultVTRiskEngineFactory.EVALUATO
 import static io.github.mabartos.engine.core.DefaultVTRiskEngineFactory.EVALUATOR_TIMEOUT_CONFIG;
 
 /**
- * Risk engine implementation using virtual threads for parallel evaluation with timeout support
+ * Risk engine implementation for the authentication phases.
+ * <p>
+ * The authentication-phase evaluators are executed sequentially on the request thread.
+ * They used to be forked on virtual threads, but the evaluator instances are created once
+ * on the request {@link KeycloakSession} (see {@code AbstractRiskEngine.initializeRiskEvaluators})
+ * and keep providers bound to it (e.g. {@code EventStoreProvider}, which wraps the request's
+ * Hibernate {@code EntityManager}). Running them from several threads at once used the same,
+ * non-thread-safe {@code EntityManager} concurrently and intermittently corrupted Hibernate's
+ * cascade state, so the end-of-request commit failed with
+ * "Flush during cascade is dangerous" and the login returned HTTP 500. See issue #82.
  * <p>
  * When used, the JAVA_OPTS_APPEND=--enable-preview should be set when starting server
  */
@@ -154,6 +158,19 @@ public class DefaultVTRiskEngine extends AbstractRiskEngine {
         }, "DefaultVTRiskEngine.evaluateRiskAuthentication");
     }
 
+    /**
+     * Executes the authentication-phase evaluators sequentially on the request thread.
+     * <p>
+     * The evaluators are instances created once on the request {@link KeycloakSession} and hold
+     * providers bound to it, so they must not be used concurrently from several threads: doing so
+     * shares the request's non-thread-safe Hibernate {@code EntityManager} across threads and leads
+     * to a sporadic "Flush during cascade is dangerous" failure at the end-of-request commit (HTTP
+     * 500 on login). See issue #82.
+     * <p>
+     * Note: because execution is sequential, the overall {@code timeout} is no longer enforced across
+     * evaluators; a slow remote evaluator is now bounded only by its own HTTP client timeout. The
+     * method name and signature are kept to minimize the diff; {@code timeout} is currently unused.
+     */
     protected Set<RiskEvaluator> evaluateInParallel(
             Set<RiskEvaluator> evaluators,
             @Nonnull RealmModel realm,
@@ -164,63 +181,36 @@ public class DefaultVTRiskEngine extends AbstractRiskEngine {
             @Nonnull Span parentSpan,
             @Nonnull EvaluatorResults results
     ) {
-        Map<RiskEvaluator, Boolean> completedEvaluators = new ConcurrentHashMap<>();
+        Set<RiskEvaluator> completedEvaluators = new LinkedHashSet<>();
 
-        try (var scope = new StructuredTaskScope<RiskEvaluator>()) {
-            for (var evaluator : evaluators) {
-                AtomicReference<Span> span = new AtomicReference<>();
-                scope.fork(() -> {
-                    try {
-                        // Custom span builder to track parents as we cannot do span hierarchy due to different keycloak session and its context
-                        SpanBuilder spanBuilder = tracer.spanBuilder("%s.evaluate".formatted(evaluator.getClass().getSimpleName()));
-                        spanBuilder.setParent(Context.current().with(parentSpan));
-                        span.set(spanBuilder.startSpan());
-                        return KeycloakModelUtils.runJobInTransactionWithResult(
-                                session.getKeycloakSessionFactory(),
-                                session.getContext(),
-                                s -> {
-                                    // Fresh references from ISPN cache bound to session 's'
-                                    var freshRealm = s.realms().getRealm(realm.getId());
-                                    var freshUser = knownUser != null ? s.users().getUserById(freshRealm, knownUser.getId()) : null;
-
-                                    executeEvaluator(evaluator, freshRealm, freshUser, retries, results);
-                                    completedEvaluators.put(evaluator, true);
-
-                                    Span currentSpan = span.get();
-                                    if (currentSpan.isRecording()) {
-                                        currentSpan.setAttribute("keycloak.risk.engine.evaluator.score", evaluator.getRisk().getScore().name());
-                                        evaluator.getRisk().getReason().ifPresent(reason -> currentSpan.setAttribute("keycloak.risk.engine.evaluator.reason", reason));
-                                        currentSpan.setAttribute("keycloak.risk.engine.evaluator.trust", evaluator.getTrust(freshRealm));
-                                    }
-                                    return evaluator;
-                                }, "evaluateInParallel");
-                    } catch (Exception e) {
-                        logger.warnf(e, "Evaluator %s failed with exception", evaluator.getClass().getSimpleName());
-                        return null;
-                    } finally {
-                        var currentSpan = span.get();
-                        if (currentSpan != null) {
-                            currentSpan.end();
-                        }
-                    }
-                });
-            }
-
+        for (var evaluator : evaluators) {
+            Span span = null;
             try {
-                scope.joinUntil(Instant.now().plus(timeout));
-                logger.debugf("Risk evaluation completed - %d/%d evaluators finished in time", completedEvaluators.size(), evaluators.size());
-            } catch (TimeoutException e) {
-                logger.warnf("Risk evaluation timeout exceeded: %d ms - %d/%d evaluators completed",
-                        timeout.toMillis(), completedEvaluators.size(), evaluators.size());
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                logger.error("Risk evaluation was interrupted", e);
+                SpanBuilder spanBuilder = tracer.spanBuilder("%s.evaluate".formatted(evaluator.getClass().getSimpleName()));
+                spanBuilder.setParent(Context.current().with(parentSpan));
+                span = spanBuilder.startSpan();
+
+                executeEvaluator(evaluator, realm, knownUser, retries, results);
+                completedEvaluators.add(evaluator);
+
+                if (span.isRecording()) {
+                    span.setAttribute("keycloak.risk.engine.evaluator.score", evaluator.getRisk().getScore().name());
+                    Span currentSpan = span;
+                    evaluator.getRisk().getReason().ifPresent(reason -> currentSpan.setAttribute("keycloak.risk.engine.evaluator.reason", reason));
+                    span.setAttribute("keycloak.risk.engine.evaluator.trust", evaluator.getTrust(realm));
+                }
+            } catch (Exception e) {
+                logger.warnf(e, "Evaluator %s failed with exception", evaluator.getClass().getSimpleName());
+            } finally {
+                if (span != null) {
+                    span.end();
+                }
             }
-        } catch (Exception e) {
-            logger.error("Error during parallel risk evaluation", e);
         }
 
-        return completedEvaluators.keySet().stream()
+        logger.debugf("Risk evaluation completed - %d/%d evaluators finished", completedEvaluators.size(), evaluators.size());
+
+        return completedEvaluators.stream()
                 .filter(e -> e.getRisk().isValid())
                 .collect(Collectors.toSet());
     }
