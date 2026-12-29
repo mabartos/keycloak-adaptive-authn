@@ -7,7 +7,7 @@ Location context provider for [Keycloak Adaptive Authentication](../../README.md
 During authentication, the extension:
 
 1. Retrieves the client's IP address via `IpAddressContext`
-2. Tries an ordered chain of GeoIP resolvers until one returns `LocationData`
+2. Tries each configured GeoIP resolver once in order until one returns `LocationData`.
 
 The resolved location data is then available to risk evaluators for adaptive authentication decisions (e.g. detecting logins from unusual locations).
 
@@ -50,7 +50,9 @@ Configuration is done exclusively through environment variables. Set them on you
 | `ip-api-com-free` | ip-api.com | ⚠️ HTTP only — dev/non-prod |
 | `ip-api-com-pro` | ip-api.com | requires `KC_ADAPTIVE_IP_API_COM_API_KEY` |
 
-If every resolver fails, no location is returned (not cached). Location conditions then use `<unknown>` for country/city.
+If every resolver fails, location conditions use `<unknown>` for country and city.
+The login remembers the miss for that IP so later evaluators and the successful-login callback
+can skip the remote lookup. Only successful lookups populate the shared location cache.
 
 ⚠️ **`ip-api-com-free`** uses plain HTTP. Prefer `ip-api-com-pro` or `ipapi-co-*` in production.
 

@@ -72,7 +72,7 @@ class BackgroundRiskEvaluationTest {
         var encoded = BackgroundRiskEvaluation.serialize(attempt);
         var restored = BackgroundRiskEvaluation.deserialize(encoded, Attempt.class);
         assertEquals(attempt, restored);
-        var output = new Output(List.of(Evidence.from(result)), null, true);
+        var output = new Output(List.of(Evidence.from(result)), null, true, false);
         var decoded = BackgroundRiskEvaluation.deserialize(BackgroundRiskEvaluation.serialize(output), Output.class);
         assertEquals(output, decoded);
         var evidence = decoded.evidence().getFirst().restore();

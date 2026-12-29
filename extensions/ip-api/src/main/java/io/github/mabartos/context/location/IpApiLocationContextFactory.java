@@ -42,7 +42,7 @@ import java.util.List;
  *   <li>{@link io.github.mabartos.context.location.geoip.AdaptiveConfig#IPAPI_TOKEN_PROPERTY} — required for {@code ipapi-co-pro}.</li>
  *   <li>{@link IpApiComGeoIpResolverProFactory#API_KEY_PROPERTY} — required for {@code ip-api-com-pro}.</li>
  *   <li>If every resolver fails, {@link IpApiLocationContext} returns {@link java.util.Optional#empty()}
- *       (not cached, ERROR logged).</li>
+ *       (remembered for this login, logged at DEBUG).</li>
  * </ul>
  */
 public class IpApiLocationContextFactory implements UserContextFactory<LocationContext> {
