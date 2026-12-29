@@ -75,6 +75,11 @@ public interface RiskEvaluator extends Provider {
      */
     boolean allowRetries();
 
+    /** Whether evaluation can involve a remote service. */
+    default boolean isRemote() {
+        return false;
+    }
+
     /**
      * Evaluation phase representing in what phase/situation the risk should be evaluated
      */

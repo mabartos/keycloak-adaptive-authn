@@ -16,6 +16,10 @@ public class RiskEvaluatorAuthenticatorFactory implements AuthenticatorFactory {
 
     public static final String REQUIRES_USER_CONFIG = "requiresUserConfig";
 
+    static final String BACKGROUND = "backgroundBeforeAuthn";
+    static final String WAIT_MILLIS = "backgroundWaitMillis";
+    static final int DEFAULT_WAIT_MILLIS = 500;
+
     @Override
     public Authenticator create(KeycloakSession session) {
         return new RiskEvaluatorAuthenticator(session);
@@ -65,6 +69,20 @@ public class RiskEvaluatorAuthenticatorFactory implements AuthenticatorFactory {
                 .helpText(REQUIRES_USER_CONFIG + ".tooltip")
                 .type(ProviderConfigProperty.BOOLEAN_TYPE)
                 .defaultValue(false)
+                .add()
+                .property()
+                .name(BACKGROUND)
+                .label("Run the before-authentication phase in the background")
+                .helpText("Enable only before the login form, with a required user-known evaluation after credentials.")
+                .type(ProviderConfigProperty.BOOLEAN_TYPE)
+                .defaultValue(false)
+                .add()
+                .property()
+                .name(WAIT_MILLIS)
+                .label("Background result wait (ms)")
+                .helpText("Wait after credentials for pending checks. A timeout applies the configured fallback level. Range 1 to 10000 ms.")
+                .type(ProviderConfigProperty.INTEGER_TYPE)
+                .defaultValue(DEFAULT_WAIT_MILLIS)
                 .add()
                 .build();
     }

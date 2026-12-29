@@ -18,9 +18,10 @@ package io.github.mabartos.level;
 
 import io.github.mabartos.spi.engine.RiskEngine;
 import io.github.mabartos.spi.engine.RiskScoreAlgorithm;
-import io.github.mabartos.spi.engine.StoredRiskProvider;
+import io.github.mabartos.spi.engine.StoredRiskProperties;
 import io.github.mabartos.spi.level.AdvancedRiskLevels;
 import io.github.mabartos.spi.level.RiskLevel;
+import io.github.mabartos.spi.level.ResultRisk;
 import io.github.mabartos.spi.level.SimpleRiskLevels;
 import io.github.mabartos.ui.RiskBasedPoliciesUiTab;
 import org.jboss.logging.Logger;
@@ -33,7 +34,6 @@ import org.keycloak.models.UserModel;
 import org.keycloak.utils.StringUtil;
 
 import java.util.List;
-import java.util.Optional;
 
 /**
  * Condition for checking the evaluated overall risk score.
@@ -52,63 +52,70 @@ public class RiskLevelCondition implements ConditionalAuthenticator {
     public boolean matchCondition(AuthenticationFlowContext context) {
         final AuthenticatorConfigModel authConfig = context.getAuthenticatorConfig();
 
-        if (authConfig != null) {
-            // Check if risk-based authentication is enabled
-            var riskEngine = context.getSession().getProvider(RiskEngine.class);
-            if (riskEngine != null && !riskEngine.isRiskBasedAuthnEnabled(context.getRealm())) {
-                logger.warn("Risk-based authentication is disabled. Skipping risk level condition check.");
-                return false;
-            }
+        if (authConfig == null) {
+            return false;
+        }
 
-            if (riskEngine == null) {
-                logger.errorf("RiskEngine not available");
-                throw new IllegalStateException("RiskEngine not found");
-            }
+        // Check if risk-based authentication is enabled
+        var riskEngine = context.getSession().getProvider(RiskEngine.class);
+        if (riskEngine == null) {
+            logger.error("RiskEngine not available");
+            throw new IllegalStateException("RiskEngine not found");
+        }
+        if (!riskEngine.isRiskBasedAuthnEnabled(context.getRealm())) {
+            logger.warn("Risk-based authentication is disabled. Skipping risk level condition check.");
+            return false;
+        }
 
-            RiskScoreAlgorithm algorithm = riskEngine.getRiskScoreAlgorithm(context.getRealm());
-            if (algorithm == null) {
-                logger.errorf("RiskScoreAlgorithm not available");
-                throw new IllegalStateException("RiskScoreAlgorithm not found");
-            }
+        RiskScoreAlgorithm algorithm = riskEngine.getRiskScoreAlgorithm(context.getRealm());
+        if (algorithm == null) {
+            logger.error("RiskScoreAlgorithm not available");
+            throw new IllegalStateException("RiskScoreAlgorithm not found");
+        }
 
-            // Get the appropriate risk levels (simple or advanced) from the algorithm
-            List<RiskLevel> riskLevels = isAdvanced
+        // Get the appropriate risk levels (simple or advanced) from the algorithm
+        List<RiskLevel> riskLevels = isAdvanced
                 ? algorithm.getAdvancedRiskLevels().getLevels()
                 : algorithm.getSimpleRiskLevels().getLevels();
+        var configuredLevel = authConfig.getConfig().get(AbstractRiskLevelConditionFactory.LEVEL_CONFIG);
+        var level = riskLevels.stream()
+                .filter(candidate -> candidate.name().equals(configuredLevel))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("Cannot find specified level: " + configuredLevel));
 
-            String description = isAdvanced ? AdvancedRiskLevels.getDescription() : SimpleRiskLevels.getDescription();
-
-            var level = Optional.ofNullable(authConfig.getConfig().get(AbstractRiskLevelConditionFactory.LEVEL_CONFIG))
-                    .filter(StringUtil::isNotBlank)
-                    .flatMap(f -> riskLevels.stream().filter(g -> g.name().equals(f)).findAny())
-                    .orElseThrow(() -> new IllegalStateException("Cannot find specified level: " + authConfig.getConfig().get(AbstractRiskLevelConditionFactory.LEVEL_CONFIG)));
-
-            var overallRisk = algorithm.getOverallRisk();
-            boolean matches;
-
-            if (overallRisk == null || !overallRisk.isValid()) {
-                var fallbackLevel = getFallbackLevel(context.getRealm(), riskLevels);
-                logger.warnf("Risk evaluation failed or returned invalid result. Using fallback risk level: %s", fallbackLevel);
-                matches = level.name().equals(fallbackLevel);
-            } else {
-                matches = level.matchesRisk(overallRisk.getScore());
-            }
-
-            if (matches) {
-                logger.debugf("Using %s risk levels from algorithm: %s", description, algorithm.getClass().getSimpleName());
-                if (overallRisk != null && overallRisk.isValid()) {
-                    logger.debugf("Risk Level Condition (%s) matches the evaluated level: %f < %f <= %f", level.name(), level.lowestRiskValue(), overallRisk.getScore(), level.highestRiskValue());
-                }
-                return true;
-            } else {
-                logger.tracef("Using %s risk levels from algorithm: %s", description, algorithm.getClass().getSimpleName());
-                if (overallRisk != null && overallRisk.isValid()) {
-                    logger.tracef("Risk Level Condition (%s) DOES NOT MATCH the evaluated level: %f", level.name(), overallRisk.getScore());
-                }
-                return false;
-            }
+        var overallRisk = algorithm.getOverallRisk();
+        var timedOut = Boolean.parseBoolean(context.getAuthenticationSession().getAuthNote(StoredRiskProperties.TIMED_OUT));
+        if (timedOut || overallRisk == null || !overallRisk.isValid()) {
+            var fallback = getFallbackLevel(context.getRealm(), riskLevels);
+            var selected = selectFallback(riskLevels, fallback, overallRisk);
+            logger.warnf("Risk evaluation %s. Configured fallback %s, selected level %s",
+                    timedOut ? "timed out" : "returned no valid score", fallback, selected);
+            return level.name().equals(selected);
         }
+
+        var description = isAdvanced ? AdvancedRiskLevels.getDescription() : SimpleRiskLevels.getDescription();
+        var score = overallRisk.getScore();
+        if (level.matchesRisk(score)) {
+            logger.debugf("Using %s risk levels from algorithm: %s", description, algorithm.getClass().getSimpleName());
+            logger.debugf("Risk Level Condition (%s) matches the evaluated level: %f < %f <= %f",
+                    level.name(), level.lowestRiskValue(), score, level.highestRiskValue());
+            return true;
+        }
+        logger.tracef("Using %s risk levels from algorithm: %s", description, algorithm.getClass().getSimpleName());
+        logger.tracef("Risk Level Condition (%s) DOES NOT MATCH the evaluated level: %f", level.name(), score);
         return false;
+    }
+
+    // A timeout must never lower a higher risk indicated by the available evidence.
+    static String selectFallback(List<RiskLevel> levels, String fallback, ResultRisk risk) {
+        if (risk == null || !risk.isValid()) {
+            return fallback;
+        }
+        var minimum = levels.stream().filter(level -> level.name().equals(fallback))
+                .mapToDouble(RiskLevel::highestRiskValue).findFirst().orElse(1.0);
+        return levels.stream().filter(level -> level.matchesRisk(risk.getScore()))
+                .filter(level -> level.highestRiskValue() > minimum)
+                .map(RiskLevel::name).findFirst().orElse(fallback);
     }
 
     private String getFallbackLevel(RealmModel realm, List<RiskLevel> riskLevels) {

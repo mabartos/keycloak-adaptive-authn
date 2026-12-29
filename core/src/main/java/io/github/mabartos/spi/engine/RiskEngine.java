@@ -18,6 +18,7 @@ package io.github.mabartos.spi.engine;
 
 import io.github.mabartos.spi.level.ResultRisk;
 import io.github.mabartos.spi.level.Risk;
+import io.github.mabartos.spi.evaluator.EvaluatorResult;
 import io.github.mabartos.spi.evaluator.RiskEvaluator;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -25,6 +26,7 @@ import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 import org.keycloak.provider.Provider;
 
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -69,6 +71,12 @@ public interface RiskEngine extends Provider {
     ResultRisk evaluateRisk(@Nonnull RiskEvaluator.EvaluationPhase evaluationPhase,
                       @Nonnull RealmModel realm,
                       @Nullable UserModel knownUser);
+
+    /** Run BEFORE_AUTHN in a fresh worker session without a browser request. */
+    List<EvaluatorResult> evaluateBeforeAuthn(@Nonnull RealmModel realm);
+
+    /** Score and store the completed background evidence in the login request. */
+    boolean finishBeforeAuthn(@Nonnull RealmModel realm, @Nonnull List<EvaluatorResult> results);
 
     /**
      * Get the risk score algorithm for the given realm

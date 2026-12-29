@@ -12,11 +12,11 @@ spi-remote-call-executor--provider-default=mutiny
 ```
 
 Selecting an executor only affects code that explicitly submits remote calls.
-The risk engine always runs synchronously.
+Built-in evaluators run sequentially, including when the entire phase runs in the background.
 
 ## Example
 
-Prepare immutable values on the request thread. In this example, both clients are local variables
+Prepare immutable values on the evaluation thread. In this example, both clients are local variables
 holding thread-safe clients independent of the Keycloak session. Both lookups take an IP address string.
 
 ```java

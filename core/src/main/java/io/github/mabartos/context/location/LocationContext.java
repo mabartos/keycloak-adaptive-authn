@@ -17,7 +17,12 @@
 package io.github.mabartos.context.location;
 
 import io.github.mabartos.context.DeviceContext;
+import io.github.mabartos.spi.engine.StoredRiskProperties;
 import org.keycloak.models.KeycloakSession;
+import org.keycloak.models.RealmModel;
+import org.keycloak.models.UserModel;
+
+import java.util.Optional;
 
 /**
  * Context for obtaining location data
@@ -26,5 +31,17 @@ public abstract class LocationContext extends DeviceContext<LocationData> {
 
     public LocationContext(KeycloakSession session) {
         super(session);
+    }
+
+    @Override
+    public Optional<LocationData> getData(RealmModel realm, UserModel user) {
+        if (isRemote() && !isInitialized()) {
+            var auth = session.getContext().getAuthenticationSession();
+            if (auth != null && Boolean.parseBoolean(auth.getAuthNote(StoredRiskProperties.TIMED_OUT))) {
+                // USER_KNOWN must not start the timed-out lookup again.
+                return Optional.empty();
+            }
+        }
+        return super.getData(realm, user);
     }
 }
