@@ -1,6 +1,6 @@
 # Customizing risk evaluation
 
-The default engine runs each evaluator in the caller's Keycloak session and transaction.
+The default engine runs evaluators sequentially in the Keycloak transaction for their phase.
 Keep model access and scoring on that thread. If an evaluator needs independent network
 lookups, see [Making remote calls from a custom evaluator](remote-calls.md).
 
@@ -13,17 +13,21 @@ Continuous evaluation runs each enabled evaluator once without the authenticatio
 
 ## Start checks while the user enters credentials
 
-Background processing is off by default. Enable it only in a flow with these **required**
-executions in order.
+By default, `BEFORE_AUTHN` runs in the background, including for existing flows that omit
+`backgroundBeforeAuthn`. The bundled `adaptive` realm already has the required executions
+in this order.
 
-1. In the risk evaluator before the login form, enable **Run the before-authentication phase in the background**
-   (`backgroundBeforeAuthn=true`). Set **Background result wait (ms)** (`backgroundWaitMillis`)
-   here as well. It defaults to 500 ms and accepts 1 to 10,000 ms.
+1. Run the risk evaluator before the login form. **Background result wait (ms)**
+   (`backgroundWaitMillis`) defaults to 500 ms and accepts 1 to 10,000 ms.
 2. Validate the username and password.
 3. Run the risk evaluator configured to require a known user. Place every risk condition after
    this execution. The first phase score becomes available here.
 
-The entire first phase runs in a fresh transaction after the form request commits.
+If your flow needs the score before showing the form or has no required user-known evaluation,
+disable **Run the before-authentication phase in the background** (`backgroundBeforeAuthn=false`)
+on the first evaluator.
+
+With background processing enabled, the entire first phase runs in a fresh transaction after the form request commits.
 The worker resolves its own realm and client and uses captured browser, OS, and IP data.
 It never opens the browser's authentication session. reCAPTCHA receives the token and
 configuration ID separately and loads its API key from server configuration.
