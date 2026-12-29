@@ -15,10 +15,13 @@ jobs:
         include:
           - keycloak-version: 999.0.0-SNAPSHOT
             build-args: ""
-            test-args: -Dkeycloak.version=999.0.0-SNAPSHOT
-          - keycloak-version: 26.6.3
-            build-args: -Pdist-maven -Dkeycloak.version=26.6.3 -Dkeycloak.test.realm.source=released
-            test-args: -Dkeycloak.version=26.6.3 -Dkeycloak.test.realm.source=released
+            test-args: -Dkeycloak.version=999.0.0-SNAPSHOT -Dkeycloak.test.realm.source=nightly
+          - keycloak-version: 26.8.4
+            build-args: -Pdist-maven -Dkeycloak.version=26.8.4 -Dkeycloak.test.realm.source=nightly
+            test-args: -Dkeycloak.version=26.8.4 -Dkeycloak.test.realm.source=nightly
+          - keycloak-version: 26.6.4
+            build-args: -Pdist-maven -Dkeycloak.version=26.6.4 -Dkeycloak.test.realm.source=released
+            test-args: -Dkeycloak.version=26.6.4 -Dkeycloak.test.realm.source=released
 
     name: Keycloak ${{ matrix.keycloak-version }}
     steps:
