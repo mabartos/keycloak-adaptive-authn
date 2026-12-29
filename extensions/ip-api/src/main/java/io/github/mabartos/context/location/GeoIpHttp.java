@@ -1,5 +1,6 @@
 package io.github.mabartos.context.location;
 
+import io.github.mabartos.engine.core.BackgroundHttpTimeout;
 import io.github.mabartos.context.ip.IPAddress;
 import org.apache.http.client.methods.HttpGet;
 import org.apache.http.util.EntityUtils;
@@ -53,6 +54,9 @@ final class GeoIpHttp {
     static Optional<InputStream> getJsonStream(KeycloakSession session, URI uri) {
         var client = session.getProvider(HttpClientProvider.class).getHttpClient();
         var getRequest = new HttpGet(uri);
+        if (!BackgroundHttpTimeout.apply(session, client, getRequest)) {
+            return Optional.empty();
+        }
         try (var response = client.execute(getRequest)) {
             int code = response.getStatusLine().getStatusCode();
             if (code != 200) {

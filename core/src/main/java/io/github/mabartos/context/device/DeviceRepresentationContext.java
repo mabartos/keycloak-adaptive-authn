@@ -36,7 +36,10 @@ public class DeviceRepresentationContext extends DeviceContext<DeviceRepresentat
 
     @Override
     public Optional<DeviceRepresentation> initData(@Nonnull RealmModel realm) {
+        var captured = session.getAttribute(DeviceRepresentationContext.class.getName(), DeviceRepresentation.class);
+        if (captured != null) {
+            return Optional.of(captured);
+        }
         return Optional.ofNullable(session.getProvider(DeviceRepresentationProvider.class).deviceRepresentation());
-
     }
 }

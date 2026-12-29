@@ -23,7 +23,7 @@ import java.util.Optional;
 public interface RiskScoreAlgorithm extends Provider {
 
     /**
-     * Calculate the phase score from completed evaluations.
+     * Calculate the phase score from completed evaluations. The engine stores it before requesting the overall score.
      *
      * @param results immutable snapshots in execution order, including invalid results
      * @param phase      evaluation phase

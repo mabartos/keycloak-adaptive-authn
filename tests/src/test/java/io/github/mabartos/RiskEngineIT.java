@@ -1,5 +1,10 @@
 package io.github.mabartos;
 
+import io.github.mabartos.context.ip.client.IpAddressContext;
+import io.github.mabartos.context.location.AuthnSessionLocationContext;
+import io.github.mabartos.context.location.GlobalCacheLocationContext;
+import io.github.mabartos.context.location.LocationDataUtils;
+import io.github.mabartos.engine.core.BackgroundRiskEvaluation;
 import io.github.mabartos.engine.core.DefaultRiskEngine;
 import io.github.mabartos.evaluator.login.LoginFailuresRiskEvaluatorFactory;
 import io.github.mabartos.spi.engine.RiskEngine;
@@ -9,6 +14,7 @@ import io.github.mabartos.spi.evaluator.RiskEvaluator;
 import io.github.mabartos.spi.level.Risk;
 import io.github.mabartos.spi.remote.RemoteCallExecutor;
 import org.junit.jupiter.api.Test;
+import org.keycloak.sessions.AuthenticationSessionCompoundId;
 import org.keycloak.testframework.annotations.InjectRealm;
 import org.keycloak.testframework.annotations.KeycloakIntegrationTest;
 import org.keycloak.testframework.injection.LifeCycle;
@@ -21,6 +27,7 @@ import org.keycloak.testframework.server.KeycloakServerConfigBuilder;
 import java.time.Duration;
 import java.util.List;
 
+import static io.github.mabartos.spi.evaluator.RiskEvaluator.EvaluationPhase.BEFORE_AUTHN;
 import static io.github.mabartos.spi.evaluator.RiskEvaluator.EvaluationPhase.USER_KNOWN;
 import static io.github.mabartos.spi.level.Risk.Score.HIGH;
 import static io.github.mabartos.spi.level.Risk.Score.MEDIUM;
@@ -45,6 +52,10 @@ class RiskEngineIT {
             var realm = session.realms().getRealmByName("adaptive");
             session.getContext().setRealm(realm);
             var user = session.users().getUserByUsername(realm, "user");
+            var client = realm.getClientByClientId("account");
+            var root = session.authenticationSessions().createRootAuthenticationSession(realm);
+            session.getContext().setClient(client);
+            session.getContext().setAuthenticationSession(root.createAuthenticationSession(client));
             var engine = session.getProvider(RiskEngine.class);
             assertThat(engine, instanceOf(DefaultRiskEngine.class));
             var evaluator = session.getProvider(RiskEvaluator.class, LoginFailuresRiskEvaluatorFactory.PROVIDER_ID);
@@ -54,9 +65,62 @@ class RiskEngineIT {
             var score = engine.evaluateRisk(USER_KNOWN, realm, user);
 
             assertThat(score.isValid(), is(true));
+            assertThat(engine.getRisk(USER_KNOWN).getScore(), is(score.getScore()));
+            assertThat(engine.getOverallRisk().isValid(), is(true));
+            assertThat(engine.getOverallRisk().getScore(), is(engine.getRiskScoreAlgorithm(realm).getOverallRisk().getScore()));
             assertThat(evaluator.getRisk().isValid(), is(true));
             assertThat(session.getTransactionManager().isActive(), is(true));
             assertThat(session.getTransactionManager().getRollbackOnly(), is(false));
+            session.authenticationSessions().removeRootAuthenticationSession(realm, root);
+        });
+    }
+
+    @Test
+    void handsOffBackgroundResultsOnlyToTheStartingTab() {
+        var encoded = runOnServer.fetchString(session -> {
+            var realm = session.realms().getRealmByName("adaptive");
+            var client = realm.getClientByClientId("account");
+            var root = session.authenticationSessions().createRootAuthenticationSession(realm);
+            var auth = root.createAuthenticationSession(client);
+            session.getContext().setRealm(realm);
+            session.getContext().setClient(client);
+            session.getContext().setAuthenticationSession(auth);
+
+            session.setAttribute(IpAddressContext.class.getName(), "192.0.2.82");
+            new GlobalCacheLocationContext(session).updateCache(realm, LocationDataUtils.create("CZ", "Brno"));
+            BackgroundRiskEvaluation.start(session, 5000);
+            var note = auth.getAuthNote("adaptive-before-authn");
+            assertThat(note, notNullValue());
+            BackgroundRiskEvaluation.start(session, 5000);
+            assertThat(auth.getAuthNote("adaptive-before-authn"), is(note));
+            return AuthenticationSessionCompoundId.fromAuthSession(auth).getEncodedId();
+        });
+
+        runOnServer.run(session -> {
+            var id = AuthenticationSessionCompoundId.encoded(encoded);
+            var realm = session.realms().getRealmByName("adaptive");
+            var client = realm.getClientByClientId("account");
+            var root = session.authenticationSessions().getRootAuthenticationSession(realm, id.getRootSessionId());
+            var auth = root.getAuthenticationSession(client, id.getTabId());
+            session.getContext().setRealm(realm);
+            session.getContext().setClient(client);
+            var note = auth.getAuthNote("adaptive-before-authn");
+            session.setAttribute(IpAddressContext.class.getName(), "192.0.2.82");
+            var other = root.createAuthenticationSession(client);
+            other.setAuthNote("adaptive-before-authn", note);
+            session.getContext().setAuthenticationSession(other);
+            assertThat(BackgroundRiskEvaluation.finish(session), is(false));
+
+            session.getContext().setAuthenticationSession(auth);
+            var location = new AuthnSessionLocationContext(session);
+            assertThat(location.initData(realm).isEmpty(), is(true));
+            assertThat(BackgroundRiskEvaluation.finish(session), is(true));
+            assertThat(location.initData(realm).orElseThrow().getCity(), is("Brno"));
+            assertThat(session.getProvider(RiskEngine.class).getRisk(BEFORE_AUTHN).isValid(), is(true));
+
+            auth.setAuthNote("adaptive-before-authn", note);
+            assertThat(BackgroundRiskEvaluation.finish(session), is(false));
+            session.authenticationSessions().removeRootAuthenticationSession(realm, root);
         });
     }
 

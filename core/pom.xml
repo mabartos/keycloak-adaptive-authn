@@ -15,8 +15,6 @@
 
     <properties>
         <maven.deploy.skip>false</maven.deploy.skip>
-        <maven.compiler.source>21</maven.compiler.source>
-        <maven.compiler.target>21</maven.compiler.target>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 
         <keycloak.distribution.path>${project.build.directory}/unpacked/keycloak-${keycloak.dist.version}</keycloak.distribution.path>

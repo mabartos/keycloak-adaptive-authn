@@ -76,11 +76,7 @@ public class WeightedAvgRiskAlgorithm implements RiskScoreAlgorithm {
         if (trustSum == 0) {
             return ResultRisk.invalid("No valid evaluators found for this phase");
         }
-        var risk = ResultRisk.of(weightedRisk / trustSum);
-
-        storedRiskProvider.storeRisk(risk, phase);
-
-        return risk;
+        return ResultRisk.of(weightedRisk / trustSum);
     }
 
     @Override

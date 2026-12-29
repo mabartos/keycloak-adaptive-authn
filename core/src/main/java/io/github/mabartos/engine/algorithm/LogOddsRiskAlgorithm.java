@@ -21,7 +21,6 @@ import java.util.List;
 import java.util.Optional;
 
 import static io.github.mabartos.engine.algorithm.LogOddsRiskAlgorithmFactory.BIAS_CONFIG;
-import static io.github.mabartos.engine.algorithm.LogOddsRiskAlgorithmFactory.DEFAULT_BIAS;
 
 import static java.util.Optional.of;
 
@@ -116,13 +115,10 @@ public class LogOddsRiskAlgorithm implements RiskScoreAlgorithm {
         logger.debugf("Log-Odds evaluation (phase: %s) - evidence: %f, bias: %f, totalEvidence: %f, riskProbability: %f",
                 phase, trustWeightedEvidenceSum, bias, totalEvidence, riskProbability);
 
-        var risk = ResultRisk.of(riskProbability);
-
-        storedRiskProvider.storeRisk(risk, phase);
         storedRiskProvider.storeAdditionalData(getTotalEvidenceProperty(phase), Double.toString(totalEvidence));
         storedRiskProvider.storeAdditionalData(getBiasProperty(phase), Double.toString(bias));
 
-        return risk;
+        return ResultRisk.of(riskProbability);
     }
 
     @Override

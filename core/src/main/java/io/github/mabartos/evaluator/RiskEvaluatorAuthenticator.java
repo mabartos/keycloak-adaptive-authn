@@ -1,56 +1,93 @@
 package io.github.mabartos.evaluator;
 
-import org.jboss.logging.Logger;
+import io.github.mabartos.engine.core.BackgroundRiskEvaluation;
 import io.github.mabartos.spi.audit.RiskAuditPublisher;
 import io.github.mabartos.spi.engine.ConfigurableRequirements;
 import io.github.mabartos.spi.engine.RiskEngine;
-import io.github.mabartos.spi.engine.StoredRiskProvider;
 import io.github.mabartos.spi.evaluator.RiskEvaluator;
+import org.jboss.logging.Logger;
 import org.keycloak.authentication.AuthenticationFlowContext;
+import org.keycloak.authentication.AuthenticationFlowError;
 import org.keycloak.authentication.Authenticator;
 import org.keycloak.models.AuthenticatorConfigModel;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 
+import java.io.IOException;
 import java.util.Optional;
 
+import static io.github.mabartos.evaluator.RiskEvaluatorAuthenticatorFactory.BACKGROUND;
+import static io.github.mabartos.evaluator.RiskEvaluatorAuthenticatorFactory.DEFAULT_WAIT_MILLIS;
 import static io.github.mabartos.evaluator.RiskEvaluatorAuthenticatorFactory.REQUIRES_USER_CONFIG;
+import static io.github.mabartos.evaluator.RiskEvaluatorAuthenticatorFactory.WAIT_MILLIS;
 
 public class RiskEvaluatorAuthenticator implements Authenticator, ConfigurableRequirements {
     private static final Logger logger = Logger.getLogger(RiskEvaluatorAuthenticator.class);
 
     private final KeycloakSession session;
-    private final StoredRiskProvider storedRiskProvider;
     private final RiskEngine riskEngine;
 
     public RiskEvaluatorAuthenticator(KeycloakSession session) {
         this.session = session;
         this.riskEngine = session.getProvider(RiskEngine.class);
-        this.storedRiskProvider = session.getProvider(StoredRiskProvider.class);
     }
 
     @Override
     public void authenticate(AuthenticationFlowContext context) {
-        var requiresUser = requiresUser(context.getAuthenticatorConfig());
-        var phase = requiresUser ? RiskEvaluator.EvaluationPhase.USER_KNOWN : RiskEvaluator.EvaluationPhase.BEFORE_AUTHN;
+        if (!riskEngine.isRiskBasedAuthnEnabled(context.getRealm())) {
+            context.success();
+            return;
+        }
 
-        final var storedRisk = storedRiskProvider.getStoredRisk(phase);
+        var config = context.getAuthenticatorConfig();
+        var requiresUser = requiresUser(config);
+        var phase = requiresUser ? RiskEvaluator.EvaluationPhase.USER_KNOWN : RiskEvaluator.EvaluationPhase.BEFORE_AUTHN;
+        var storedRisk = riskEngine.getRisk(phase);
+
+        try {
+            if (requiresUser && !BackgroundRiskEvaluation.finish(session)) {
+                logger.warn("Missing or expired background risk evaluation");
+                context.failure(AuthenticationFlowError.GENERIC_AUTHENTICATION_ERROR);
+                return;
+            }
+            if (!requiresUser && !storedRisk.isValid() && startBackground(config)) {
+                context.success();
+                return;
+            }
+        } catch (IOException | RuntimeException e) {
+            logger.error("Background risk evaluation failed", e);
+            context.failure(AuthenticationFlowError.INTERNAL_ERROR);
+            return;
+        }
 
         if (storedRisk.isValid()) {
             logger.debugf("Risk for phase '%s' is already evaluated ('%s'). Skipping it...", phase.name(), storedRisk.getScore());
-            if (phase == RiskEvaluator.EvaluationPhase.USER_KNOWN && context.getUser() != null) {
-                var auditPublisher = RiskAuditPublisher.get(session);
-                if (auditPublisher != null) {
-                    auditPublisher.recordLoginEvaluationFromStored(context.getRealm(), context.getUser());
-                    auditPublisher.flushNow(); // sync path when evaluation was skipped
-                }
+            if (requiresUser && context.getUser() != null) {
+                auditStoredRisk(context);
             }
         } else {
             riskEngine.evaluateRisk(phase, context.getRealm(), context.getUser());
         }
 
         context.success();
+    }
+
+    private void auditStoredRisk(AuthenticationFlowContext context) {
+        var auditPublisher = RiskAuditPublisher.get(session);
+        if (auditPublisher != null) {
+            auditPublisher.recordLoginEvaluationFromStored(context.getRealm(), context.getUser());
+            auditPublisher.flushNow(); // sync path when evaluation was skipped
+        }
+    }
+
+    private boolean startBackground(AuthenticatorConfigModel model) throws IOException {
+        if (model == null || model.getConfig() == null || !Boolean.parseBoolean(model.getConfig().get(BACKGROUND))) {
+            return false;
+        }
+        int wait = Integer.parseInt(model.getConfig().getOrDefault(WAIT_MILLIS, Integer.toString(DEFAULT_WAIT_MILLIS)));
+        BackgroundRiskEvaluation.start(session, wait);
+        return true;
     }
 
     @Override

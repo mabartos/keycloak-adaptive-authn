@@ -49,11 +49,7 @@ public class ClientSensitivityRiskEvaluator extends AbstractRiskEvaluator {
     @Override
     public Risk evaluate(@Nonnull RealmModel realm, @Nullable UserModel knownUser) {
         var authSession = session.getContext().getAuthenticationSession();
-        if (authSession == null) {
-            return Risk.invalid("No authentication session available");
-        }
-
-        ClientModel client = authSession.getClient();
+        ClientModel client = authSession == null ? session.getContext().getClient() : authSession.getClient();
         if (client == null) {
             return Risk.invalid("No client in authentication session");
         }
