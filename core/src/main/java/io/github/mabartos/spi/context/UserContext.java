@@ -58,7 +58,7 @@ public interface UserContext<T> extends Provider, ChainedUserContext<T> {
     /**
      * Flag to determine whether the user context comes from remote location
      * <p>
-     * When remote, the asynchronous calls should be used
+     * Remote contexts are resolved on demand by the calling thread.
      */
     default boolean isRemote() {
         return false;

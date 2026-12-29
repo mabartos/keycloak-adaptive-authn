@@ -2,6 +2,7 @@ package io.github.mabartos.spi.engine;
 
 import io.github.mabartos.spi.level.ResultRisk;
 import io.github.mabartos.spi.level.Risk;
+import io.github.mabartos.spi.evaluator.EvaluatorResult;
 import io.github.mabartos.spi.evaluator.RiskEvaluator;
 import io.github.mabartos.spi.level.SimpleRiskLevels;
 import io.github.mabartos.spi.level.AdvancedRiskLevels;
@@ -11,8 +12,8 @@ import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 import org.keycloak.provider.Provider;
 
+import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 
 /**
  * Algorithm used for evaluating overall risk score.
@@ -22,15 +23,15 @@ import java.util.Set;
 public interface RiskScoreAlgorithm extends Provider {
 
     /**
-     * Evaluate complex risk score for certain evaluators
+     * Calculate the phase score from completed evaluations.
      *
-     * @param evaluators risk evaluators
+     * @param results immutable snapshots in execution order, including invalid results
      * @param phase      evaluation phase
      * @param realm      realm
      * @param knownUser  knownUser
      * @return complex risk for a specific phase
      */
-    ResultRisk evaluateRisk(@Nonnull Set<RiskEvaluator> evaluators,
+    ResultRisk evaluateRisk(@Nonnull List<EvaluatorResult> results,
                             @Nonnull RiskEvaluator.EvaluationPhase phase,
                             @Nonnull RealmModel realm,
                             @Nullable UserModel knownUser);

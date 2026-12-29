@@ -114,6 +114,8 @@ For full build instructions, installation options, and configuration, see the [S
 
 See [EVALUATORS.md](EVALUATORS.md) for a complete list of all built-in risk evaluators grouped by evaluation phase.
 
+[Customize risk evaluation](docs/customization/risk-evaluation.md)
+
 ## Resources with more info
 
 1. **Unlocking Adaptive Authentication (most recent)**

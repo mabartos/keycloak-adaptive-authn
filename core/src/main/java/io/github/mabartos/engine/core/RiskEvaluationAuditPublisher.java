@@ -3,6 +3,7 @@ package io.github.mabartos.engine.core;
 import io.github.mabartos.spi.audit.RiskAuditPublisher;
 import io.github.mabartos.spi.engine.RiskScoreAlgorithm;
 import io.github.mabartos.spi.engine.StoredRiskProvider;
+import io.github.mabartos.spi.evaluator.EvaluatorResult;
 import io.github.mabartos.spi.evaluator.RiskEvaluator;
 import io.github.mabartos.spi.level.ResultRisk;
 import io.github.mabartos.spi.level.RiskLevel;
@@ -98,7 +99,7 @@ public class RiskEvaluationAuditPublisher implements RiskAuditPublisher {
     /**
      * Retains per-evaluator results from {@code BEFORE_AUTHN} for the consolidated login audit event.
      */
-    public void stageBeforeAuthnEvaluators(@Nonnull List<AbstractRiskEngine.EvaluatorResult> evaluatorResults) {
+    public void stageBeforeAuthnEvaluators(@Nonnull List<EvaluatorResult> evaluatorResults) {
         if (!RiskEvaluationAuditConfig.isAuditEnabled(session.getContext().getRealm())) {
             return;
         }
@@ -117,7 +118,7 @@ public class RiskEvaluationAuditPublisher implements RiskAuditPublisher {
             @Nonnull ResultRisk userKnownRisk,
             @Nullable ResultRisk overallRisk,
             @Nonnull RiskScoreAlgorithm algorithm,
-            @Nonnull List<AbstractRiskEngine.EvaluatorResult> userKnownEvaluatorResults
+            @Nonnull List<EvaluatorResult> userKnownEvaluatorResults
     ) {
         if (!RiskEvaluationAuditConfig.isAuditEnabled(realm)) {
             logger.debugf("Risk evaluation audit disabled for realm %s (events off or %s not in saved event types)",
@@ -144,7 +145,7 @@ public class RiskEvaluationAuditPublisher implements RiskAuditPublisher {
             @Nonnull UserModel user,
             @Nonnull ResultRisk continuousRisk,
             @Nonnull RiskScoreAlgorithm algorithm,
-            @Nonnull List<AbstractRiskEngine.EvaluatorResult> evaluatorResults
+            @Nonnull List<EvaluatorResult> evaluatorResults
     ) {
         if (!RiskEvaluationAuditConfig.isAuditEnabled(realm) || !continuousRisk.isValid()) {
             return;
@@ -273,7 +274,7 @@ public class RiskEvaluationAuditPublisher implements RiskAuditPublisher {
             @Nullable ResultRisk overallRisk,
             RiskScoreAlgorithm algorithm,
             @Nullable String beforeAuthnEvaluators,
-            List<AbstractRiskEngine.EvaluatorResult> userKnownEvaluatorResults
+            List<EvaluatorResult> userKnownEvaluatorResults
     ) {
         var authSession = session.getContext().getAuthenticationSession();
         var clientId = authSession != null && authSession.getClient() != null
@@ -389,7 +390,7 @@ public class RiskEvaluationAuditPublisher implements RiskAuditPublisher {
                 .orElse("UNKNOWN");
     }
 
-    static String formatEvaluators(List<AbstractRiskEngine.EvaluatorResult> results) {
+    static String formatEvaluators(List<EvaluatorResult> results) {
         if (results == null || results.isEmpty()) {
             return "";
         }
@@ -402,16 +403,16 @@ public class RiskEvaluationAuditPublisher implements RiskAuditPublisher {
     }
 
     /**
-     * Highest {@link io.github.mabartos.spi.level.Risk.Score} ordinal first; {@code INVALID} last; name as tie-breaker.
+     * Highest {@link io.github.mabartos.spi.level.Risk.Score} ordinal first; {@code INVALID} last; provider ID as tie-breaker.
      */
-    static Comparator<AbstractRiskEngine.EvaluatorResult> compareEvaluatorsBySeverity() {
+    static Comparator<EvaluatorResult> compareEvaluatorsBySeverity() {
         return Comparator
                 .comparingInt(RiskEvaluationAuditPublisher::evaluatorSeverityOrdinal)
                 .reversed()
-                .thenComparing(AbstractRiskEngine.EvaluatorResult::evaluatorName);
+                .thenComparing(EvaluatorResult::evaluatorId);
     }
 
-    static int evaluatorSeverityOrdinal(AbstractRiskEngine.EvaluatorResult result) {
+    static int evaluatorSeverityOrdinal(EvaluatorResult result) {
         var risk = result.risk();
         if (risk == null || risk.getScore() == null) {
             return -1;
@@ -420,15 +421,15 @@ public class RiskEvaluationAuditPublisher implements RiskAuditPublisher {
     }
 
     /**
-     * One evaluator line: {@code Name=SCORE} or {@code Name=INVALID:reason} (reason truncated, no line breaks / {@code =}).
+     * One evaluator line: {@code providerId=SCORE} or {@code providerId=INVALID:reason} (reason truncated, no line breaks / {@code =}).
      */
     @Nullable
-    static String formatEvaluatorEntry(AbstractRiskEngine.EvaluatorResult result) {
+    static String formatEvaluatorEntry(EvaluatorResult result) {
         var risk = result.risk();
         if (risk == null || risk.getScore() == null) {
             return null;
         }
-        var entry = result.evaluatorName() + "=" + risk.getScore().name();
+        var entry = result.evaluatorId() + "=" + risk.getScore().name();
         if (!risk.isValid()) {
             return risk.getReason()
                     .map(reason -> entry + ":" + sanitizeDetailFragment(reason, MAX_INVALID_REASON_LENGTH))

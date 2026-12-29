@@ -4,6 +4,7 @@ import io.github.mabartos.level.Trust;
 import io.github.mabartos.spi.engine.RiskScoreAlgorithm;
 import io.github.mabartos.spi.engine.StoredRiskProperties;
 import io.github.mabartos.spi.engine.StoredRiskProvider;
+import io.github.mabartos.spi.evaluator.EvaluatorResult;
 import io.github.mabartos.spi.evaluator.RiskEvaluator;
 import io.github.mabartos.spi.level.AdvancedRiskLevels;
 import io.github.mabartos.spi.level.ResultRisk;
@@ -16,9 +17,8 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 
+import java.util.List;
 import java.util.Optional;
-import java.util.Set;
-import java.util.stream.Collectors;
 
 import static io.github.mabartos.engine.algorithm.LogOddsRiskAlgorithmFactory.BIAS_CONFIG;
 import static io.github.mabartos.engine.algorithm.LogOddsRiskAlgorithmFactory.DEFAULT_BIAS;
@@ -89,23 +89,23 @@ public class LogOddsRiskAlgorithm implements RiskScoreAlgorithm {
     }
 
     @Override
-    public ResultRisk evaluateRisk(@Nonnull Set<RiskEvaluator> evaluators,
+    public ResultRisk evaluateRisk(@Nonnull List<EvaluatorResult> results,
                                    @Nonnull RiskEvaluator.EvaluationPhase phase,
                                    @Nonnull RealmModel realm,
                                    @Nullable UserModel knownUser) {
-        var filteredEvaluators = evaluators.stream()
-                .filter(eval -> eval.getRisk() != null)
-                .filter(f -> Trust.isValid(f.getTrust(realm)))
-                .collect(Collectors.toSet());
+        var filteredResults = results.stream()
+                .filter(eval -> eval.risk() != null)
+                .filter(f -> Trust.isValid(f.trust()))
+                .toList();
 
-        if (filteredEvaluators.isEmpty()) {
+        if (filteredResults.isEmpty()) {
             return ResultRisk.invalid("No valid evaluators found for this phase");
         }
 
         // Calculate trust-weighted evidence sum
-        var trustWeightedEvidenceSum = filteredEvaluators.stream()
-                .filter(eval -> valuesMapper.isValid(eval.getRisk()))
-                .mapToDouble(eval -> valuesMapper.getRiskValue(eval.getRisk()).get() * eval.getTrust(realm))
+        var trustWeightedEvidenceSum = filteredResults.stream()
+                .filter(eval -> valuesMapper.isValid(eval.risk()))
+                .mapToDouble(eval -> valuesMapper.getRiskValue(eval.risk()).get() * eval.trust())
                 .sum();
 
         // Apply logistic transformation: P(fraud) = 1 / (1 + exp(-(evidence + bias)))
