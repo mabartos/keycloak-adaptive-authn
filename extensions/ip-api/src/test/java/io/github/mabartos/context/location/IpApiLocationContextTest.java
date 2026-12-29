@@ -46,13 +46,18 @@ class IpApiLocationContextTest {
     }
 
     @Test
-    void resolveForIp_returnsEmptyWhenIpAddressMissing() {
+    void resolveForIp_onlySkipsMissingAddresses() {
         IpApiLocationContext context = new IpApiLocationContext(
                 null,
                 emptyIpContext(),
                 List.of(stubResolver("any", Optional.of(LocationDataUtils.create("France", "Paris")))));
 
         assertThat(context.resolveForIp(null, null, null).isEmpty(), is(true));
+        for (String address : List.of("127.0.0.1", "::1", "192.168.1.1")) {
+            var location = context.resolveForIp(null, null, IPAddress.parse(address));
+            assertThat(location.orElseThrow().getCity(), is("Paris"));
+        }
+        assertThat(context.maxInitDataAttempts(), is(1));
     }
 
     @Test

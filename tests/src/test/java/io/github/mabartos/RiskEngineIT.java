@@ -1,8 +1,10 @@
 package io.github.mabartos;
 
+import io.github.mabartos.context.UserContexts;
 import io.github.mabartos.context.ip.client.IpAddressContext;
 import io.github.mabartos.context.location.AuthnSessionLocationContext;
 import io.github.mabartos.context.location.GlobalCacheLocationContext;
+import io.github.mabartos.context.location.LocationContext;
 import io.github.mabartos.context.location.LocationDataUtils;
 import io.github.mabartos.engine.core.BackgroundRiskEvaluation;
 import io.github.mabartos.engine.core.DefaultRiskEngine;
@@ -27,6 +29,7 @@ import org.keycloak.testframework.server.KeycloakServerConfigBuilder;
 import java.time.Duration;
 import java.util.List;
 
+import static io.github.mabartos.spi.engine.StoredRiskProperties.LOCATION_MISS_IP;
 import static io.github.mabartos.spi.evaluator.RiskEvaluator.EvaluationPhase.BEFORE_AUTHN;
 import static io.github.mabartos.spi.evaluator.RiskEvaluator.EvaluationPhase.USER_KNOWN;
 import static io.github.mabartos.spi.level.Risk.Score.HIGH;
@@ -36,6 +39,7 @@ import static org.hamcrest.Matchers.closeTo;
 import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.Matchers.sameInstance;
 
 @KeycloakIntegrationTest(config = RiskEngineIT.Config.class)
@@ -125,6 +129,47 @@ class RiskEngineIT {
     }
 
     @Test
+    void reusesBackgroundLocationMissOnlyForTheSameIp() {
+        var encoded = runOnServer.fetchString(session -> {
+            var realm = session.realms().getRealmByName("adaptive");
+            var client = realm.getClientByClientId("account");
+            var root = session.authenticationSessions().createRootAuthenticationSession(realm);
+            var auth = root.createAuthenticationSession(client);
+            session.getContext().setRealm(realm);
+            session.getContext().setClient(client);
+            session.getContext().setAuthenticationSession(auth);
+            session.setAttribute(IpAddressContext.class.getName(), "127.0.0.1");
+            BackgroundRiskEvaluation.start(session, 5000);
+            return AuthenticationSessionCompoundId.fromAuthSession(auth).getEncodedId();
+        });
+
+        runOnServer.run(session -> {
+            var id = AuthenticationSessionCompoundId.encoded(encoded);
+            var realm = session.realms().getRealmByName("adaptive");
+            var client = realm.getClientByClientId("account");
+            var root = session.authenticationSessions().getRootAuthenticationSession(realm, id.getRootSessionId());
+            var auth = root.getAuthenticationSession(client, id.getTabId());
+            session.getContext().setRealm(realm);
+            session.getContext().setClient(client);
+            session.getContext().setAuthenticationSession(auth);
+            session.setAttribute(IpAddressContext.class.getName(), "127.0.0.1");
+            assertThat(BackgroundRiskEvaluation.finish(session), is(true));
+            assertThat(auth.getAuthNote(LOCATION_MISS_IP), is("127.0.0.1"));
+
+            // A repeated lookup would write a fresh request marker.
+            session.removeAttribute(LOCATION_MISS_IP);
+            var location = UserContexts.getContext(session, LocationContext.class);
+            assertThat(location.getData(realm).isEmpty(), is(true));
+            assertThat(session.getAttribute(LOCATION_MISS_IP), nullValue());
+
+            session.setAttribute(IpAddressContext.class.getName(), "127.0.0.2");
+            assertThat(location.getData(realm).isEmpty(), is(true));
+            assertThat(auth.getAuthNote(LOCATION_MISS_IP), is("127.0.0.2"));
+            session.authenticationSessions().removeRootAuthenticationSession(realm, root);
+        });
+    }
+
+    @Test
     void scoresSnapshotsUsingTheirRecordedTrust() {
         runOnServer.run(session -> {
             var realm = session.realms().getRealmByName("adaptive");
@@ -157,7 +202,12 @@ class RiskEngineIT {
     public static class Config implements KeycloakServerConfig {
         @Override
         public KeycloakServerConfigBuilder configure(KeycloakServerConfigBuilder builder) {
+            // Exercise the location cache with an empty resolver chain, independent of external services.
+            for (String provider : List.of("ipapi-co-free", "ipapi-co-pro", "ip-api-com-free", "ip-api-com-pro")) {
+                builder.option("spi-geo-ip-resolver--" + provider + "--enabled", "false");
+            }
             return builder.dependency("io.github.mabartos", "keycloak-adaptive-authn")
+                    .dependency("io.github.mabartos", "keycloak-adaptive-ext-ip-api")
                     .option("features", "declarative-ui");
         }
     }

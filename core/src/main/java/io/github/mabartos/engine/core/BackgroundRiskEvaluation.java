@@ -32,6 +32,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+import static io.github.mabartos.spi.engine.StoredRiskProperties.LOCATION_MISS_IP;
 import static io.github.mabartos.spi.engine.StoredRiskProperties.TIMED_OUT;
 
 /** Coordinates a single BEFORE_AUTHN attempt without opening the browser's session on a worker. */
@@ -128,9 +129,13 @@ public final class BackgroundRiskEvaluation {
             logger.debugf("Background evaluation exceeded its %d ms budget", WORKER_TIMEOUT.toMillis());
             auth.setAuthNote(TIMED_OUT, "true");
         }
-        if (result.location() != null && input.ip().equals(currentIp(session, realm))) {
-            AuthnSessionLocationContext cache = UserContexts.getContext(session, AuthnSessionLocationContextFactory.PROVIDER_ID);
-            cache.updateCache(realm, LocationDataUtils.parseFromAttribute(result.location()));
+        if ((result.location() != null || result.locationMiss()) && input.ip().equals(currentIp(session, realm))) {
+            if (result.location() != null) {
+                AuthnSessionLocationContext cache = UserContexts.getContext(session, AuthnSessionLocationContextFactory.PROVIDER_ID);
+                cache.updateCache(realm, LocationDataUtils.parseFromAttribute(result.location()));
+            } else {
+                LocationContext.rememberMiss(session, input.ip());
+            }
         }
         var results = result.evidence().stream().map(Evidence::restore).toList();
         if (!session.getProvider(RiskEngine.class).finishBeforeAuthn(realm, results) && !result.timedOut()) {
@@ -200,7 +205,8 @@ public final class BackgroundRiskEvaluation {
         }
 
         boolean timedOut = remainingMillis(start, System.nanoTime()) == 0;
-        var result = serialize(new Output(evidence, cached, timedOut));
+        boolean locationMiss = input.ip().equals(worker.getAttribute(LOCATION_MISS_IP));
+        var result = serialize(new Output(evidence, cached, locationMiss, timedOut));
         worker.singleUseObjects().put(input.resultKey(), input.lifetime(), Map.of("result", result));
     }
 
@@ -251,7 +257,7 @@ public final class BackgroundRiskEvaluation {
     record Attempt(String sessionId, Input input, int waitMillis) {
     }
 
-    record Output(List<Evidence> evidence, String location, boolean timedOut) {
+    record Output(List<Evidence> evidence, String location, boolean locationMiss, boolean timedOut) {
     }
 
     record Evidence(String id, Risk.Score score, String reason, double trust, long nanos) {

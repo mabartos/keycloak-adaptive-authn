@@ -33,9 +33,9 @@ import java.util.stream.Collectors;
  * Resolves {@link LocationData} using an ordered list of {@link GeoIpResolver} backends
  * (e.g. {@code ipapi-co-free} then {@code ip-api-com-free}) so a later resolver runs only if earlier ones fail.
  *
- * <p>If every resolver fails, returns {@link Optional#empty()}. Nothing is cached here; upper
- * cache layers ({@link GlobalCacheLocationContext}, {@link AuthnSessionLocationContext}) are updated
- * by {@link io.github.mabartos.spi.context.AbstractUserContext} when this context is used as a delegate.
+ * <p>If every resolver fails, returns {@link Optional#empty()} and the login remembers the miss.
+ * On success, {@link io.github.mabartos.spi.context.AbstractUserContext} updates the upper cache layers
+ * ({@link GlobalCacheLocationContext}, {@link AuthnSessionLocationContext}) when this context is a delegate.
  * {@link LocationConditionFactory} maps absent data to {@code "<unknown>"} for country/city conditions.</p>
  */
 public class IpApiLocationContext extends LocationContext {
@@ -57,6 +57,12 @@ public class IpApiLocationContext extends LocationContext {
     @Override
     public boolean isRemote() {
         return true;
+    }
+
+    @Override
+    protected int maxInitDataAttempts() {
+        // Each resolver in the chain already gets one attempt.
+        return 1;
     }
 
     @Override
@@ -131,8 +137,8 @@ public class IpApiLocationContext extends LocationContext {
             }
         }
 
-        log.errorf(
-                "GeoIP all %d resolver(s) failed for ip=%s realm=%s; returning no location (not cached)",
+        log.debugf(
+                "GeoIP found no location after %d resolver(s) for ip=%s realm=%s",
                 total,
                 ipAddress,
                 realmName);

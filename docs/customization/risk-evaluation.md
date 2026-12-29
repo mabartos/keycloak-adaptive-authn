@@ -33,7 +33,9 @@ It never opens the browser's authentication session. reCAPTCHA receives the toke
 configuration ID separately and loads its API key from server configuration.
 
 The worker runs evaluators sequentially. Location lookups use the usual `getData()` path,
-which calls `initData()` on a cache miss. `RiskEvaluator.isRemote()` describes an evaluator
+which calls `initData()` on a cache miss. If a remote lookup returns no location, the login
+remembers that outcome for the same IP. A skipped evaluator leaves the lookup available
+to later phases. `RiskEvaluator.isRemote()` describes an evaluator
 and does not change its scheduling.
 
 | Limit | Starts when | Effect |

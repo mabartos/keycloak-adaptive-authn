@@ -17,12 +17,16 @@
 package io.github.mabartos.context.location;
 
 import io.github.mabartos.context.DeviceContext;
-import io.github.mabartos.spi.engine.StoredRiskProperties;
+import io.github.mabartos.context.UserContexts;
+import io.github.mabartos.context.ip.client.IpAddressContext;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 
 import java.util.Optional;
+
+import static io.github.mabartos.spi.engine.StoredRiskProperties.LOCATION_MISS_IP;
+import static io.github.mabartos.spi.engine.StoredRiskProperties.TIMED_OUT;
 
 /**
  * Context for obtaining location data
@@ -35,13 +39,35 @@ public abstract class LocationContext extends DeviceContext<LocationData> {
 
     @Override
     public Optional<LocationData> getData(RealmModel realm, UserModel user) {
-        if (isRemote() && !isInitialized()) {
-            var auth = session.getContext().getAuthenticationSession();
-            if (auth != null && Boolean.parseBoolean(auth.getAuthNote(StoredRiskProperties.TIMED_OUT))) {
-                // USER_KNOWN must not start the timed-out lookup again.
-                return Optional.empty();
-            }
+        if (!isRemote() || isInitialized()) {
+            return super.getData(realm, user);
         }
-        return super.getData(realm, user);
+
+        var auth = session.getContext().getAuthenticationSession();
+        if (auth != null && Boolean.parseBoolean(auth.getAuthNote(TIMED_OUT))) {
+            // USER_KNOWN must not start the timed-out lookup again.
+            return Optional.empty();
+        }
+
+        var ip = UserContexts.getContext(session, IpAddressContext.class).getData(realm)
+                .map(Object::toString).orElse(null);
+        var missedIp = auth == null ? session.getAttribute(LOCATION_MISS_IP) : auth.getAuthNote(LOCATION_MISS_IP);
+        if (ip != null && ip.equals(missedIp)) {
+            return Optional.empty();
+        }
+
+        var location = super.getData(realm, user);
+        if (location.isEmpty() && ip != null) {
+            rememberMiss(session, ip);
+        }
+        return location;
+    }
+
+    public static void rememberMiss(KeycloakSession session, String ip) {
+        session.setAttribute(LOCATION_MISS_IP, ip);
+        var auth = session.getContext().getAuthenticationSession();
+        if (auth != null) {
+            auth.setAuthNote(LOCATION_MISS_IP, ip);
+        }
     }
 }

@@ -5,6 +5,7 @@ import jakarta.annotation.Nonnull;
 
 public class StoredRiskProperties {
     public static final String PREFIX = "adaptive.";
+    public static final String LOCATION_MISS_IP = PREFIX + "locationMissIp";
     public static final String TIMED_OUT = PREFIX + "evaluationTimedOut";
 
     public static String getDataPrefix(RiskEvaluator.EvaluationPhase phase) {
