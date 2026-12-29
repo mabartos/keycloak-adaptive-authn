@@ -1,186 +1,297 @@
-/*
- * Copyright 2024 Red Hat, Inc. and/or its affiliates
- * and other contributors as indicated by the @author tags.
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- * http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
 package io.github.mabartos.engine.core;
 
+import io.github.mabartos.engine.FederatedStorageUserModelDelegate;
+import io.github.mabartos.spi.context.UserContext;
 import io.github.mabartos.spi.engine.RiskEngine;
+import io.github.mabartos.spi.engine.RiskScoreAlgorithm;
+import io.github.mabartos.spi.engine.StoredRiskProvider;
+import io.github.mabartos.spi.evaluator.EvaluatorResult;
 import io.github.mabartos.spi.evaluator.RiskEvaluator;
+import io.github.mabartos.spi.evaluator.RiskEvaluatorFactory;
 import io.github.mabartos.spi.level.ResultRisk;
-import io.smallrye.mutiny.Multi;
-import io.smallrye.mutiny.Uni;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
-import org.keycloak.executors.ExecutorsProvider;
+import org.jboss.logging.Logger;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
-import org.keycloak.models.utils.KeycloakModelUtils;
+import org.keycloak.tracing.TracingProvider;
+import org.keycloak.tracing.TracingProviderUtil;
 
 import java.time.Duration;
-import java.util.Objects;
-import java.util.concurrent.ExecutorService;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
-import static io.github.mabartos.engine.core.DefaultRiskEngineFactory.DEFAULT_EVALUATOR_RETRIES;
-import static io.github.mabartos.engine.core.DefaultRiskEngineFactory.DEFAULT_EVALUATOR_TIMEOUT;
-import static io.github.mabartos.engine.core.DefaultRiskEngineFactory.EVALUATOR_RETRIES_CONFIG;
-import static io.github.mabartos.engine.core.DefaultRiskEngineFactory.EVALUATOR_TIMEOUT_CONFIG;
+import static io.github.mabartos.spi.engine.RiskEngineFactory.DEFAULT_EVALUATOR_RETRIES;
+import static io.github.mabartos.spi.engine.RiskEngineFactory.DEFAULT_EVALUATOR_TIMEOUT;
+import static io.github.mabartos.spi.engine.RiskEngineFactory.EVALUATOR_RETRIES_CONFIG;
+import static io.github.mabartos.spi.engine.RiskEngineFactory.EVALUATOR_TIMEOUT_CONFIG;
+import static io.github.mabartos.ui.RiskBasedPoliciesUiTab.RISK_BASED_AUTHN_ENABLED_CONFIG;
+import static io.github.mabartos.ui.RiskBasedPoliciesUiTab.RISK_SCORE_ALGORITHM_CONFIG;
 
-/**
- * Default risk engine for the overall risk score evaluation leveraging asynchronous and parallel processing
- */
-public class DefaultRiskEngine extends AbstractRiskEngine {
-    private final ExecutorsProvider executorsProvider;
+public final class DefaultRiskEngine implements RiskEngine {
+    private static final Logger logger = Logger.getLogger(DefaultRiskEngine.class);
+    // TODO have it configurable
+    private static final double RISK_THRESHOLD_LOG_OUT_USER = 0.8;
+
+    private final KeycloakSession session;
+    private final TracingProvider tracingProvider;
+    private final RiskScoreAlgorithm defaultRiskScoreAlgorithm;
+    private final Map<RiskEvaluator.EvaluationPhase, List<RegisteredEvaluator>> riskEvaluators;
+    private final Set<UserContext> userContexts;
+    private final StoredRiskProvider storedRiskProvider;
+    private final RiskEvaluationAuditPublisher auditPublisher;
 
     public DefaultRiskEngine(KeycloakSession session) {
-        super(session);
-        this.executorsProvider = session.getProvider(ExecutorsProvider.class);
+        this.session = session;
+        this.tracingProvider = TracingProviderUtil.getTracingProvider(session);
+        this.defaultRiskScoreAlgorithm = session.getProvider(RiskScoreAlgorithm.class);
+        this.userContexts = session.getAllProviders(UserContext.class);
+        this.storedRiskProvider = session.getProvider(StoredRiskProvider.class);
+        this.auditPublisher = RiskEvaluationAuditPublisher.forSession(session);
+        this.riskEvaluators = initializeRiskEvaluators(session);
+    }
+
+    /**
+     * Persists phase and overall risk in the auth session, and emits optional user audit events (login flow).
+     */
+    private void storePhaseRiskAndAudit(
+            @Nonnull RiskEvaluator.EvaluationPhase phase,
+            @Nonnull RealmModel realm,
+            @Nullable UserModel knownUser,
+            @Nonnull ResultRisk phaseRisk,
+            @Nullable ResultRisk overallRisk,
+            @Nonnull RiskScoreAlgorithm algorithm,
+            @Nonnull List<EvaluatorResult> results
+    ) {
+        if (phaseRisk.isValid()) {
+            storedRiskProvider.storeRisk(phaseRisk, phase);
+        }
+        if (overallRisk != null && overallRisk.isValid()) {
+            storedRiskProvider.storeOverallRisk(overallRisk);
+        }
+        if (phase == RiskEvaluator.EvaluationPhase.BEFORE_AUTHN) {
+            auditPublisher.stageBeforeAuthnEvaluators(results);
+        } else if (phase == RiskEvaluator.EvaluationPhase.USER_KNOWN && knownUser != null) {
+            auditPublisher.recordLoginEvaluation(realm, knownUser, phaseRisk, overallRisk, algorithm, results);
+            auditPublisher.flushNow();
+        }
+    }
+
+    private void auditContinuousRemediation(
+            @Nonnull RealmModel realm,
+            @Nonnull UserModel knownUser,
+            @Nonnull ResultRisk continuousRisk,
+            @Nonnull RiskScoreAlgorithm algorithm,
+            @Nonnull List<EvaluatorResult> results
+    ) {
+        auditPublisher.recordContinuousSessionRevocation(realm, knownUser, continuousRisk, algorithm, results);
+        auditPublisher.flushNow();
     }
 
     @Override
-    protected ResultRisk evaluateRiskContinuous(@Nonnull RealmModel realm, @Nonnull UserModel knownUser) {
-        var evaluators = getRiskEvaluators(RiskEvaluator.EvaluationPhase.CONTINUOUS, realm);
+    public ResultRisk evaluateRisk(@Nonnull RiskEvaluator.EvaluationPhase phase, @Nonnull RealmModel realm, @Nullable UserModel knownUser) {
+        if (!isRiskBasedAuthnEnabled(realm)) {
+            return ResultRisk.invalid("Risk-based authentication is disabled. Skipping risk evaluation.");
+        }
 
-        return KeycloakModelUtils.runJobInTransactionWithResult(session.getKeycloakSessionFactory(), session.getContext(), _ ->
-                tracingProvider.trace(DefaultRiskEngine.class, "evaluateContinuous", span -> {
-                    var results = new EvaluatorResults();
-                    evaluators.forEach(evaluator -> executeEvaluator(evaluator, realm, knownUser, 1, results));
-                    var risk = getRiskScoreAlgorithm(realm).evaluateRisk(evaluators, RiskEvaluator.EvaluationPhase.CONTINUOUS, realm, knownUser);
+        if (phase.requiresKnownUser && knownUser == null) {
+            return ResultRisk.invalid("Cannot execute risk score evaluation, because the user needs to be known");
+        }
 
-                    if (risk.isValid()) {
-                        if (span.isRecording()) {
-                            span.setAttribute("keycloak.risk.engine.overall", risk.getScore());
-                            span.setAttribute("keycloak.risk.engine.phase", RiskEvaluator.EvaluationPhase.CONTINUOUS.name());
-                        }
+        // Route attribute reads/writes to federated storage for non-imported users (e.g. READ_ONLY LDAP)
+        var user = FederatedStorageUserModelDelegate.wrapIfNeeded(knownUser, session, realm);
+        return tracingProvider.trace(DefaultRiskEngine.class, "evaluateAll", span -> {
+            span.setAttribute("keycloak.risk.engine.provider", DefaultRiskEngine.class.getSimpleName());
+            span.setAttribute("keycloak.risk.engine.phase", phase.name());
+            var continuous = phase == RiskEvaluator.EvaluationPhase.CONTINUOUS;
+            if (!continuous) {
+                userContexts.stream()
+                        .filter(context -> context.requiresUser() == phase.requiresKnownUser)
+                        .filter(context -> !context.isInitialized() && !context.isRemote())
+                        .forEach(context -> context.initData(realm, user));
+            }
 
-                        if (risk.getScore() >= RISK_THRESHOLD_LOG_OUT_USER) {
-                            session.sessions().removeUserSessions(realm, knownUser);
-                            logger.warnf("User with ID %s was logged out due to suspicious activity. Evaluated risk score was %f.%s",
-                                    knownUser.getId(),
-                                    risk.getScore(),
-                                    risk.getSummary().orElse(""));
-                            auditContinuousRemediation(realm, knownUser, risk, getRiskScoreAlgorithm(realm), results);
-                        }
+            var results = evaluateAll(phase, realm, user);
+            var algorithm = getRiskScoreAlgorithm(realm);
+            var risk = algorithm.evaluateRisk(results, phase, realm, user);
+            if (risk.isValid()) {
+                span.setAttribute("keycloak.risk.engine.phase.score", risk.getScore());
+            }
 
-                    }
-                    results.logAll();
-                    return risk;
-                }), "DefaultRiskEngine.handleContinuous");
-    }
-
-    @Override
-    protected ResultRisk evaluateRiskBeforeAuthn(@Nonnull RealmModel realm) {
-        return evaluateRiskAuthentication(RiskEvaluator.EvaluationPhase.BEFORE_AUTHN, realm, null);
-    }
-
-    @Override
-    protected ResultRisk evaluateRiskUserKnown(@Nonnull RealmModel realm, @Nonnull UserModel knownUser) {
-        return evaluateRiskAuthentication(RiskEvaluator.EvaluationPhase.USER_KNOWN, realm, knownUser);
-    }
-
-    protected ResultRisk evaluateRiskAuthentication(@Nonnull RiskEvaluator.EvaluationPhase phase, @Nonnull RealmModel realm, @Nullable UserModel knownUser) {
-        var exec = executorsProvider.getExecutor("risk-engine");
-
-        var timeout = getNumberRealmAttribute(realm, EVALUATOR_TIMEOUT_CONFIG, Long::parseLong)
-                .map(Duration::ofMillis)
-                .orElse(DEFAULT_EVALUATOR_TIMEOUT);
-        var retries = getNumberRealmAttribute(realm, EVALUATOR_RETRIES_CONFIG, Integer::parseInt).orElse(DEFAULT_EVALUATOR_RETRIES);
-
-        // Init local user contexts
-        userContexts.stream()
-                .filter(f -> f.requiresUser() == phase.requiresKnownUser)
-                .filter(f -> !f.isInitialized())
-                .filter(f -> !f.isRemote())
-                .forEach(f -> f.initData(realm, knownUser));
-
-        var results = new EvaluatorResults();
-
-        var evaluators = Multi.createFrom()
-                .items(getRiskEvaluators(phase, realm))
-                .onItem()
-                .transformToIterable(f -> f)
-                .collect()
-                .asSet();
-
-        // Evaluate factors with no user in a different worker thread, otherwise in the main thread
-        evaluators = phase.requiresKnownUser ? evaluators : evaluators.runSubscriptionOn(exec);
-
-        evaluators.subscribe().with(e -> KeycloakModelUtils.runJobInTransaction(session.getKeycloakSessionFactory(), session.getContext(), s -> {
-            tracingProvider.trace(RiskEngine.class, "evaluateAll", span -> {
-                if (span.isRecording()) {
-                    span.setAttribute("keycloak.risk.engine.provider", DefaultRiskEngine.class.getSimpleName());
+            if (continuous) {
+                if (risk.isValid() && risk.getScore() >= RISK_THRESHOLD_LOG_OUT_USER) {
+                    session.sessions().removeUserSessions(realm, user);
+                    logger.warnf("User '%s' logged out due to continuous risk score %f", user.getId(), risk.getScore());
+                    auditContinuousRemediation(realm, user, risk, algorithm, results);
                 }
-
-                var evaluatedRisks = Multi.createFrom()
-                        .items(e.stream())
-                        .onItem().transformToUniAndConcatenate(risk -> processEvaluator(risk, realm, knownUser, phase.requiresKnownUser, exec, retries, timeout, results))
-                        .filter(Objects::nonNull)
-                        .collect()
-                        .asSet();
-
-                evaluatedRisks.subscribe().with(risks -> {
-                    var algorithm = getRiskScoreAlgorithm(realm);
-                    this.risk = algorithm.evaluateRisk(risks, phase, realm, knownUser);
-                    ResultRisk overallRisk = null;
-
-                    if (risk.isValid()) {
-                        logger.debugf("The phase risk score is %f - (evaluation phase: %s, algorithm: %s)", risk.getScore(), phase, algorithm.getClass().getSimpleName());
-
-                        if (span.isRecording()) {
-                            span.setAttribute("keycloak.risk.engine.phase.score", risk.getScore());
-                            span.setAttribute("keycloak.risk.engine.phase", phase.name());
-                        }
-
-                    }
-
-                    if (phase == RiskEvaluator.EvaluationPhase.USER_KNOWN) {
-                        overallRisk = algorithm.getOverallRisk();
-                        logger.debugf("The overall risk score is '%f' (algorithm: %s)", overallRisk.getScore(), algorithm.getClass().getSimpleName());
-                        if (span.isRecording()) {
-                            span.setAttribute("keycloak.risk.engine.overall", overallRisk.getScore());
-                        }
-                    }
-
-                    storePhaseRiskAndAudit(phase, realm, knownUser, risk, overallRisk, algorithm, results);
-
-                    results.logAll();
-                });
-            });
-        }), failure -> logger.error(failure.getCause()));
-        //probably not a good option
-        return risk;
+            } else {
+                var overall = phase == RiskEvaluator.EvaluationPhase.USER_KNOWN ? algorithm.getOverallRisk() : null;
+                if (overall != null && overall.isValid()) {
+                    span.setAttribute("keycloak.risk.engine.overall", overall.getScore());
+                }
+                storePhaseRiskAndAudit(phase, realm, user, risk, overall, algorithm, results);
+            }
+            return risk;
+        });
     }
 
-    protected Uni<RiskEvaluator> processEvaluator(RiskEvaluator evaluator, @Nonnull RealmModel realm, @Nullable UserModel knownUser, boolean requiresUser, ExecutorService thread, int retries, Duration timeout, EvaluatorResults results) {
-        var item = Uni.createFrom()
-                .item(evaluator)
-                .onItem()
-                .invoke(eval -> tracingProvider.trace(eval.getClass(), "evaluate", span -> {
-                    executeEvaluator(eval, realm, knownUser, retries, results);
+    private List<EvaluatorResult> evaluateAll(RiskEvaluator.EvaluationPhase phase, RealmModel realm, @Nullable UserModel user) {
+        var evaluators = enabledEvaluators(phase, realm);
+        var results = new ArrayList<EvaluatorResult>(evaluators.size());
+        var budget = evaluationBudget(phase, realm);
+        for (var registration : evaluators) {
+            if (budget.expired()) {
+                logger.warnf("Evaluation timeout in %s after %d of %d evaluators", phase, results.size(), evaluators.size());
+                break;
+            }
+            var result = tracingProvider.trace(registration.evaluator().getClass(), "evaluate", span -> {
+                var evaluation = executeEvaluator(registration, realm, user, budget);
+                var risk = evaluation.risk();
+                if (span.isRecording() && risk.isValid()) {
+                    span.setAttribute("keycloak.risk.engine.evaluator.id", evaluation.evaluatorId());
+                    span.setAttribute("keycloak.risk.engine.evaluator.score", risk.getScore().name());
+                    risk.getReason().ifPresent(reason -> span.setAttribute("keycloak.risk.engine.evaluator.reason", reason));
+                    span.setAttribute("keycloak.risk.engine.evaluator.trust", evaluation.trust());
+                }
+                return evaluation;
+            });
+            results.add(result);
+        }
+        if (logger.isDebugEnabled()) {
+            results.forEach(result -> logger.debugf("Evaluator: %s - Risk score: '%s' (trust '%.2f') - %d ms%s",
+                    result.evaluatorId(), result.risk().getScore(), result.trust(), result.duration().toMillis(),
+                    result.risk().getReason().map(reason -> " - Reason: " + reason).orElse("")));
+        }
+        return List.copyOf(results);
+    }
 
-                    if (span.isRecording()) {
-                        span.setAttribute("keycloak.risk.engine.evaluator.score", eval.getRisk().getScore().name());
-                        eval.getRisk().getReason().ifPresent(reason -> span.setAttribute("keycloak.risk.engine.evaluator.reason", reason));
-                        span.setAttribute("keycloak.risk.engine.evaluator.trust", eval.getTrust(realm));
+    private EvaluationBudget evaluationBudget(RiskEvaluator.EvaluationPhase phase, RealmModel realm) {
+        if (phase == RiskEvaluator.EvaluationPhase.CONTINUOUS) {
+            return new EvaluationBudget(1, 0, Duration.ZERO);
+        }
+        var attempts = getNumberRealmAttribute(realm, EVALUATOR_RETRIES_CONFIG, Integer::parseInt)
+                .map(value -> Math.max(1, value)).orElse(DEFAULT_EVALUATOR_RETRIES);
+        var timeout = getNumberRealmAttribute(realm, EVALUATOR_TIMEOUT_CONFIG, Long::parseLong)
+                .filter(value -> value > 0).map(Duration::ofMillis).orElse(DEFAULT_EVALUATOR_TIMEOUT);
+        return new EvaluationBudget(attempts, System.nanoTime(), timeout);
+    }
+
+    private record EvaluationBudget(int attempts, long start, Duration timeout) {
+        boolean expired() {
+            return !timeout.isZero() && Duration.ofNanos(System.nanoTime() - start).compareTo(timeout) >= 0;
+        }
+    }
+
+    @Override
+    public RiskScoreAlgorithm getRiskScoreAlgorithm(@Nonnull RealmModel realm) {
+        var realmAlgorithm = realm.getAttribute(RISK_SCORE_ALGORITHM_CONFIG);
+        if (realmAlgorithm != null) {
+            var provider = session.getProvider(RiskScoreAlgorithm.class, realmAlgorithm);
+            if (provider != null) {
+                return provider;
+            }
+        }
+        return defaultRiskScoreAlgorithm;
+    }
+
+    @Override
+    public boolean isRiskBasedAuthnEnabled(@Nonnull RealmModel realm) {
+        return Optional.ofNullable(realm.getAttribute(RISK_BASED_AUTHN_ENABLED_CONFIG))
+                .map(Boolean::parseBoolean)
+                .orElse(true);
+    }
+
+    @Override
+    public ResultRisk getOverallRisk() {
+        return storedRiskProvider.getStoredOverallRisk();
+    }
+
+    @Override
+    public ResultRisk getRisk(RiskEvaluator.EvaluationPhase phase) {
+        if (phase == null) {
+            return ResultRisk.invalid("Invalid evaluation phase");
+        }
+        return storedRiskProvider.getStoredRisk(phase);
+    }
+
+    @Override
+    public Set<RiskEvaluator> getRiskEvaluators(@Nonnull RiskEvaluator.EvaluationPhase evaluationPhase, @Nonnull RealmModel realm) {
+        return enabledEvaluators(evaluationPhase, realm).stream()
+                .map(RegisteredEvaluator::evaluator)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    private record RegisteredEvaluator(String id, RiskEvaluator evaluator) {
+    }
+
+    private List<RegisteredEvaluator> enabledEvaluators(RiskEvaluator.EvaluationPhase phase, RealmModel realm) {
+        return riskEvaluators.get(phase).stream()
+                .filter(registration -> registration.evaluator().isEnabled(realm))
+                .toList();
+    }
+
+    private static Map<RiskEvaluator.EvaluationPhase, List<RegisteredEvaluator>> initializeRiskEvaluators(KeycloakSession session) {
+        Map<RiskEvaluator.EvaluationPhase, List<RegisteredEvaluator>> riskEvaluators = new EnumMap<>(RiskEvaluator.EvaluationPhase.class);
+        for (RiskEvaluator.EvaluationPhase phase : RiskEvaluator.EvaluationPhase.values()) {
+            riskEvaluators.put(phase, new ArrayList<>());
+        }
+
+        session.getKeycloakSessionFactory()
+                .getProviderFactoriesStream(RiskEvaluator.class)
+                .map(RiskEvaluatorFactory.class::cast)
+                .forEach(factory -> {
+                    var evaluator = session.getProvider(RiskEvaluator.class, factory.getId());
+                    if (evaluator != null) {
+                        riskEvaluators.get(factory.evaluationPhase()).add(new RegisteredEvaluator(factory.getId(), evaluator));
                     }
-                }))
-                .onFailure()
-                .recoverWithUni(Uni.createFrom().nothing())
-                .ifNoItem()
-                .after(timeout)
-                .recoverWithUni(Uni.createFrom().nothing());
-        return requiresUser ? item : item.emitOn(thread);
+                });
+
+        return riskEvaluators;
+    }
+
+    private <T extends Number> Optional<T> getNumberRealmAttribute(RealmModel realm, String attribute, Function<String, T> func) {
+        try {
+            return Optional.ofNullable(realm.getAttribute(attribute)).map(func);
+        } catch (NumberFormatException e) {
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Executes an evaluator with timing and collects the result
+     *
+     * @param registration the evaluator and its provider ID
+     * @param realm the realm
+     * @param knownUser the user (can be null)
+     * @param budget attempt limit and time budget shared by the phase
+     */
+    private EvaluatorResult executeEvaluator(@Nonnull RegisteredEvaluator registration, @Nonnull RealmModel realm,
+                                             @Nullable UserModel knownUser, EvaluationBudget budget) {
+        var evaluator = registration.evaluator();
+        var startTime = System.nanoTime();
+        var limit = evaluator.allowRetries() ? budget.attempts() : 1;
+        for (int attempt = 0; attempt < limit; attempt++) {
+            try {
+                evaluator.evaluateRisk(realm, knownUser);
+                if (evaluator.getRisk().isValid()) {
+                    break;
+                }
+            } catch (Exception e) {
+                logger.warnf(e, "Evaluator %s failed on attempt %d", registration.id(), attempt + 1);
+            }
+            if (budget.expired()) {
+                break;
+            }
+        }
+        return new EvaluatorResult(registration.id(), evaluator.getRisk(),
+                evaluator.getTrust(realm), Duration.ofNanos(System.nanoTime() - startTime));
     }
 }

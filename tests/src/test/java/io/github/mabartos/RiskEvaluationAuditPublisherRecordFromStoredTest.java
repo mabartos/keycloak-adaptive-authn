@@ -91,7 +91,7 @@ class RiskEvaluationAuditPublisherRecordFromStoredTest {
             try {
                 configureAudit(realm, true);
                 withAuthSession(session, realm, () -> {
-                    storeLoginRisks(session, 0.55, 0.20, 0.15, "BrowserRiskEvaluator=NONE");
+                    storeLoginRisks(session, 0.55, 0.20, 0.15, "default-browser-risk-factor-evaluator=NONE");
                     var publisher = RiskEvaluationAuditPublisher.forSession(session);
                     publisher.recordLoginEvaluationFromStored(realm, user);
 
@@ -105,7 +105,7 @@ class RiskEvaluationAuditPublisherRecordFromStoredTest {
                     assertThat(invokeOptionalString(login, "beforeAuthnLevel"), is("LOW"));
                     assertThat(invokeOptionalString(login, "overallScore"), is("0.1500"));
                     assertThat(invokeOptionalString(login, "overallLevel"), is("LOW"));
-                    assertThat(invokeOptionalString(login, "beforeAuthnEvaluators"), is("BrowserRiskEvaluator=NONE"));
+                    assertThat(invokeOptionalString(login, "beforeAuthnEvaluators"), is("default-browser-risk-factor-evaluator=NONE"));
                     assertThat(invokeOptional(login, "userKnownEvaluators", Optional.class), is(Optional.empty()));
                 });
             } finally {

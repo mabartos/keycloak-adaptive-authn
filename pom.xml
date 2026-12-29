@@ -155,7 +155,6 @@
                         <environmentVariables>
                             <KC_BOOTSTRAP_ADMIN_USERNAME>admin</KC_BOOTSTRAP_ADMIN_USERNAME>
                             <KC_BOOTSTRAP_ADMIN_PASSWORD>admin</KC_BOOTSTRAP_ADMIN_PASSWORD>
-                            <JAVA_OPTS_APPEND>--enable-preview</JAVA_OPTS_APPEND>
                         </environmentVariables>
                     </configuration>
                     <executions>
