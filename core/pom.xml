@@ -53,10 +53,6 @@
             <artifactId>keycloak-server-spi</artifactId>
             <scope>provided</scope>
         </dependency>
-        <dependency>
-            <groupId>io.quarkus</groupId>
-            <artifactId>quarkus-arc</artifactId>
-        </dependency>
         <!-- TESTING -->
         <dependency>
             <groupId>org.keycloak.testframework</groupId>
