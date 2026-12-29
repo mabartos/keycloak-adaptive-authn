@@ -46,7 +46,7 @@ public final class BackgroundRiskEvaluation {
     private BackgroundRiskEvaluation() {
     }
 
-    public static void start(KeycloakSession session, int waitMillis) throws IOException {
+    public static void start(KeycloakSession session, int waitMillis) {
         if (waitMillis < 1 || waitMillis > 10_000) {
             throw new IllegalArgumentException("Background result wait must be between 1 and 10000 ms");
         }
@@ -64,7 +64,7 @@ public final class BackgroundRiskEvaluation {
         var captcha = RecaptchaRiskEvaluator.capture(auth);
         var attempt = new Attempt(AuthenticationSessionCompoundId.fromAuthSession(auth).getEncodedId(),
                 input, waitMillis);
-        auth.setAuthNote(NOTE, JsonSerialization.writeValueAsString(attempt));
+        auth.setAuthNote(NOTE, serialize(attempt));
 
         var factory = session.getKeycloakSessionFactory();
         var cluster = session.getProvider(ClusterProvider.class);
@@ -84,7 +84,7 @@ public final class BackgroundRiskEvaluation {
         });
     }
 
-    public static boolean finish(KeycloakSession session) throws IOException {
+    public static boolean finish(KeycloakSession session) {
         var auth = session.getContext().getAuthenticationSession();
         var note = auth.getAuthNote(NOTE);
         if (note == null) {
@@ -93,7 +93,7 @@ public final class BackgroundRiskEvaluation {
         if (FAILED.equals(note)) {
             return false;
         }
-        var attempt = JsonSerialization.readValue(note, Attempt.class);
+        var attempt = deserialize(note, Attempt.class);
         var input = attempt.input();
         var realm = auth.getRealm();
         if (!attempt.sessionId().equals(AuthenticationSessionCompoundId.fromAuthSession(auth).getEncodedId())
@@ -123,7 +123,7 @@ public final class BackgroundRiskEvaluation {
         if (data == null || input.expired()) {
             return false;
         }
-        var result = JsonSerialization.readValue(data.get("result"), Output.class);
+        var result = deserialize(data.get("result"), Output.class);
         if (result.timedOut()) {
             logger.debugf("Background evaluation exceeded its %d ms budget", WORKER_TIMEOUT.toMillis());
             auth.setAuthNote(TIMED_OUT, "true");
@@ -200,11 +200,23 @@ public final class BackgroundRiskEvaluation {
         }
 
         boolean timedOut = remainingMillis(start, System.nanoTime()) == 0;
+        var result = serialize(new Output(evidence, cached, timedOut));
+        worker.singleUseObjects().put(input.resultKey(), input.lifetime(), Map.of("result", result));
+    }
+
+    static String serialize(Object value) {
         try {
-            var result = JsonSerialization.writeValueAsString(new Output(evidence, cached, timedOut));
-            worker.singleUseObjects().put(input.resultKey(), input.lifetime(), Map.of("result", result));
+            return JsonSerialization.writeValueAsString(value);
         } catch (IOException e) {
-            throw new IllegalStateException("Could not serialize background results", e);
+            throw new IllegalStateException("Could not serialize background evaluation " + value.getClass().getSimpleName(), e);
+        }
+    }
+
+    static <T> T deserialize(String json, Class<T> type) {
+        try {
+            return JsonSerialization.readValue(json, type);
+        } catch (IOException e) {
+            throw new IllegalStateException("Could not deserialize background evaluation " + type.getSimpleName(), e);
         }
     }
 

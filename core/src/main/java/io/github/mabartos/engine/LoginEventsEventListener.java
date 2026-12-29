@@ -7,6 +7,7 @@ import io.github.mabartos.spi.evaluator.RiskEvaluator;
 import org.jboss.logging.Logger;
 import org.keycloak.events.Event;
 import org.keycloak.events.EventListenerProvider;
+import org.keycloak.events.EventType;
 import org.keycloak.events.admin.AdminEvent;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
@@ -59,9 +60,11 @@ public class LoginEventsEventListener implements EventListenerProvider {
             return;
         }
 
-        switch (event.getType()) {
-            case LOGIN -> handleLogin(user, realm);
-            case LOGOUT -> handleLogout(user, realm);
+        var type = event.getType();
+        if (type == EventType.LOGIN) {
+            handleLogin(user, realm);
+        } else if (type == EventType.LOGOUT) {
+            handleLogout(user, realm);
         }
     }
 

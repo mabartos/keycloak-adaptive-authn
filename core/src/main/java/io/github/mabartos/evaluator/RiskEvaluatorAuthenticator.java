@@ -14,7 +14,6 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 
-import java.io.IOException;
 import java.util.Optional;
 
 import static io.github.mabartos.evaluator.RiskEvaluatorAuthenticatorFactory.BACKGROUND;
@@ -55,7 +54,7 @@ public class RiskEvaluatorAuthenticator implements Authenticator, ConfigurableRe
                 context.success();
                 return;
             }
-        } catch (IOException | RuntimeException e) {
+        } catch (RuntimeException e) {
             logger.error("Background risk evaluation failed", e);
             context.failure(AuthenticationFlowError.INTERNAL_ERROR);
             return;
@@ -81,7 +80,7 @@ public class RiskEvaluatorAuthenticator implements Authenticator, ConfigurableRe
         }
     }
 
-    private boolean startBackground(AuthenticatorConfigModel model) throws IOException {
+    private boolean startBackground(AuthenticatorConfigModel model) {
         if (model == null || model.getConfig() == null || !Boolean.parseBoolean(model.getConfig().get(BACKGROUND))) {
             return false;
         }
