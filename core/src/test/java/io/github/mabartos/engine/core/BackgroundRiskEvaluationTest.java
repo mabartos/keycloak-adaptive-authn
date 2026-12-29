@@ -8,7 +8,6 @@ import io.github.mabartos.spi.evaluator.EvaluatorResult;
 import io.github.mabartos.spi.level.Risk;
 import org.apache.http.client.config.RequestConfig;
 import org.junit.jupiter.api.Test;
-import org.keycloak.util.JsonSerialization;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -59,15 +58,22 @@ class BackgroundRiskEvaluationTest {
     }
 
     @Test
-    void roundTripsTheAuthenticationNote() throws IOException {
+    void malformedAuthenticationNotePreservesTheSerializationFailure() {
+        var failure = assertThrows(IllegalStateException.class,
+                () -> BackgroundRiskEvaluation.deserialize("{", Attempt.class));
+        assertTrue(failure.getCause() instanceof IOException);
+    }
+
+    @Test
+    void roundTripsTheAuthenticationNote() {
         var input = new Input("attempt", "realm", "client", "192.0.2.1", "browser", "os", "1", 1234);
         var result = new EvaluatorResult("check", Risk.invalid("unavailable"), 0.8, Duration.ofNanos(123));
         var attempt = new Attempt("root.tab.client", input, 500);
-        var encoded = JsonSerialization.writeValueAsString(attempt);
-        var restored = JsonSerialization.readValue(encoded, Attempt.class);
+        var encoded = BackgroundRiskEvaluation.serialize(attempt);
+        var restored = BackgroundRiskEvaluation.deserialize(encoded, Attempt.class);
         assertEquals(attempt, restored);
         var output = new Output(List.of(Evidence.from(result)), null, true);
-        var decoded = JsonSerialization.readValue(JsonSerialization.writeValueAsString(output), Output.class);
+        var decoded = BackgroundRiskEvaluation.deserialize(BackgroundRiskEvaluation.serialize(output), Output.class);
         assertEquals(output, decoded);
         var evidence = decoded.evidence().getFirst().restore();
         assertEquals(result.risk().getScore(), evidence.risk().getScore());
