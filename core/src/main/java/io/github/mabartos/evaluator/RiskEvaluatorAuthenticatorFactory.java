@@ -18,6 +18,7 @@ public class RiskEvaluatorAuthenticatorFactory implements AuthenticatorFactory {
 
     static final String BACKGROUND = "backgroundBeforeAuthn";
     static final String WAIT_MILLIS = "backgroundWaitMillis";
+    static final boolean DEFAULT_BACKGROUND = true;
     static final int DEFAULT_WAIT_MILLIS = 500;
 
     @Override
@@ -73,9 +74,9 @@ public class RiskEvaluatorAuthenticatorFactory implements AuthenticatorFactory {
                 .property()
                 .name(BACKGROUND)
                 .label("Run the before-authentication phase in the background")
-                .helpText("Enable only before the login form, with a required user-known evaluation after credentials.")
+                .helpText("Requires a user-known evaluation after credentials. Disable to finish evaluation before showing the login form.")
                 .type(ProviderConfigProperty.BOOLEAN_TYPE)
-                .defaultValue(false)
+                .defaultValue(DEFAULT_BACKGROUND)
                 .add()
                 .property()
                 .name(WAIT_MILLIS)

@@ -17,6 +17,7 @@ import org.keycloak.models.UserModel;
 import java.util.Optional;
 
 import static io.github.mabartos.evaluator.RiskEvaluatorAuthenticatorFactory.BACKGROUND;
+import static io.github.mabartos.evaluator.RiskEvaluatorAuthenticatorFactory.DEFAULT_BACKGROUND;
 import static io.github.mabartos.evaluator.RiskEvaluatorAuthenticatorFactory.DEFAULT_WAIT_MILLIS;
 import static io.github.mabartos.evaluator.RiskEvaluatorAuthenticatorFactory.REQUIRES_USER_CONFIG;
 import static io.github.mabartos.evaluator.RiskEvaluatorAuthenticatorFactory.WAIT_MILLIS;
@@ -81,21 +82,25 @@ public class RiskEvaluatorAuthenticator implements Authenticator, ConfigurableRe
     }
 
     private boolean startBackground(AuthenticatorConfigModel model) {
-        if (model == null || model.getConfig() == null || !Boolean.parseBoolean(model.getConfig().get(BACKGROUND))) {
+        if (!backgroundEnabled(model)) {
             return false;
         }
-        int wait = Integer.parseInt(model.getConfig().getOrDefault(WAIT_MILLIS, Integer.toString(DEFAULT_WAIT_MILLIS)));
+        int wait = setting(model, WAIT_MILLIS).map(Integer::parseInt).orElse(DEFAULT_WAIT_MILLIS);
         BackgroundRiskEvaluation.start(session, wait);
         return true;
     }
 
+    static boolean backgroundEnabled(AuthenticatorConfigModel model) {
+        return setting(model, BACKGROUND).map(Boolean::parseBoolean).orElse(DEFAULT_BACKGROUND);
+    }
+
     @Override
-    public boolean requiresUser(AuthenticatorConfigModel configModel) {
-        return Optional.ofNullable(configModel)
-                .map(AuthenticatorConfigModel::getConfig)
-                .map(f -> f.get(REQUIRES_USER_CONFIG))
-                .map(Boolean::parseBoolean)
-                .orElse(false);
+    public boolean requiresUser(AuthenticatorConfigModel model) {
+        return setting(model, REQUIRES_USER_CONFIG).map(Boolean::parseBoolean).orElse(false);
+    }
+
+    private static Optional<String> setting(AuthenticatorConfigModel model, String key) {
+        return Optional.ofNullable(model).map(AuthenticatorConfigModel::getConfig).map(config -> config.get(key));
     }
 
     @Override
