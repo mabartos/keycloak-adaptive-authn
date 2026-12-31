@@ -21,6 +21,7 @@ import org.keycloak.models.utils.KeycloakModelUtils;
 import org.keycloak.models.utils.SessionExpiration;
 import org.keycloak.representations.account.DeviceRepresentation;
 import org.keycloak.sessions.AuthenticationSessionCompoundId;
+import org.keycloak.sessions.AuthenticationSessionModel;
 import org.keycloak.util.JsonSerialization;
 
 import java.io.IOException;
@@ -47,12 +48,17 @@ public final class BackgroundRiskEvaluation {
     private BackgroundRiskEvaluation() {
     }
 
+    /** Returns whether a background attempt is still recorded, including after failure. */
+    public static boolean isPending(AuthenticationSessionModel auth) {
+        return auth.getAuthNote(NOTE) != null;
+    }
+
     public static void start(KeycloakSession session, int waitMillis) {
         if (waitMillis < 1 || waitMillis > 10_000) {
             throw new IllegalArgumentException("Background result wait must be between 1 and 10000 ms");
         }
         var auth = session.getContext().getAuthenticationSession();
-        if (auth.getAuthNote(NOTE) != null) {
+        if (isPending(auth)) {
             return;
         }
         var realm = auth.getRealm();

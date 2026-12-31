@@ -4,6 +4,29 @@ The default engine runs evaluators sequentially in the Keycloak transaction for 
 Keep model access and scoring on that thread. If an evaluator needs independent network
 lookups, see [Making remote calls from a custom evaluator](remote-calls.md).
 
+## Adjust evaluator influence for a login
+
+In a conditional subflow, add **Adjust evaluator influence** as a required execution.
+For a finance client, set **Influence on risk** to `INCREASED` and select
+`known-location-risk-evaluator` and `default-browser-risk-factor-evaluator` under
+**Evaluators**. The execution applies the adjustment only to those two evaluators.
+An empty selection applies no adjustment. The flow still determines the response
+to the overall risk level.
+
+Place the subflow before the first risk evaluator execution to cover both login phases,
+including background evaluation. For conditions that need an identified user, place it
+after credentials and before the user-known evaluation, selecting `USER_KNOWN` evaluators.
+Once background evaluation starts, later adjustments skip `BEFORE_AUTHN` evaluators
+even while their results are pending. They still apply to selected `USER_KNOWN`
+evaluators. Adjustments never recalculate stored scores.
+
+With log-odds scoring, `REDUCED`, `DEFAULT`, and `INCREASED` multiply positive
+evidence after trust weighting by 0.75, 1, and 1.25 respectively. Reassuring and neutral
+signals retain their original contributions. The last matching execution wins for each
+selected evaluator, so `DEFAULT` resets an earlier adjustment. Selection only affects
+enabled evaluators during this login. Continuous evaluation and other algorithms ignore
+these settings.
+
 ## Configure evaluation timeouts
 
 Each synchronous authentication phase has a shared evaluator budget (2,500 ms by default). Once it expires,
