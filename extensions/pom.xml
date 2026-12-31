@@ -13,6 +13,7 @@
     <modules>
         <module>ip-api</module>
         <module>openrouter</module>
+        <module>trusted-device</module>
     </modules>
 
     <artifactId>keycloak-adaptive-authn-extensions</artifactId>
