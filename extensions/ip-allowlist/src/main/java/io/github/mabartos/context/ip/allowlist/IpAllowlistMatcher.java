@@ -1,6 +1,7 @@
 package io.github.mabartos.context.ip.allowlist;
 
 import io.github.mabartos.context.ip.IPAddress;
+import io.github.mabartos.context.ip.IpAddressUtils;
 import org.jboss.logging.Logger;
 
 import java.util.ArrayList;
@@ -76,8 +77,8 @@ public final class IpAllowlistMatcher {
                 logger.warnf("Ignoring invalid IPv4 range allowlist entry: %s", entry);
                 return Optional.empty();
             }
-            IPAddress start = IPAddress.parse(parts[0].trim());
-            IPAddress end = IPAddress.parse(parts[1].trim());
+            IPAddress start = parseIpv4Literal(parts[0].trim());
+            IPAddress end = parseIpv4Literal(parts[1].trim());
             if (!isIpv4(start) || !isIpv4(end) || start.compareTo(end) > 0) {
                 logger.warnf("Ignoring invalid IPv4 range allowlist entry: %s", entry);
                 return Optional.empty();
@@ -85,7 +86,7 @@ public final class IpAllowlistMatcher {
             return Optional.of(IpAllowlistEntry.of(start, end));
         }
 
-        IPAddress single = IPAddress.parse(trimmed);
+        IPAddress single = parseIpv4Literal(trimmed);
         if (!isIpv4(single)) {
             logger.warnf("Ignoring invalid IPv4 allowlist entry: %s", entry);
             return Optional.empty();
@@ -93,27 +94,19 @@ public final class IpAllowlistMatcher {
         return Optional.of(IpAllowlistEntry.single(single));
     }
 
+    /**
+     * Strict dotted quad: {@link IPAddress#parse(String)} alone resolves host names and reads "192.168.1" as 192.168.0.1.
+     */
+    static IPAddress parseIpv4Literal(String value) {
+        return IpAddressUtils.IP_PATTERN.matcher(value).matches() ? IPAddress.parse(value) : null;
+    }
+
     static IPAddress normalizeClientIp(IPAddress ip) {
-        if (ip == null) {
-            return null;
-        }
-        if (ip.isIPv4()) {
+        if (ip == null || ip.isIPv4()) {
             return ip;
         }
-        if (ip.isIPv4Convertible()) {
-            String host = ip.toString();
-            if (host.contains(".")) {
-                return IPAddress.parse(host);
-            }
-            int lastColon = host.lastIndexOf(':');
-            if (lastColon >= 0 && host.indexOf('.', lastColon) > lastColon) {
-                return IPAddress.parse(host.substring(lastColon + 1));
-            }
-            if (host.regionMatches(true, 0, "::ffff:", 0, 7)) {
-                return IPAddress.parse(host.substring(7));
-            }
-        }
-        return null;
+        // the string form of an IPv4-mapped address is already dotted
+        return ip.isIPv4Convertible() ? IPAddress.parse(ip.toString()) : null;
     }
 
     private static boolean isIpv4(IPAddress ip) {

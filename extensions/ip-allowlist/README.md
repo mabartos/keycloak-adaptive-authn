@@ -22,7 +22,7 @@ Requires the Keycloak `declarative-ui` feature (see [Deploy](#deploy)).
 
 On save, values are stored as **realm attributes** (same keys as in the table below). The tab is the supported way to configure the extension; realm attributes are the runtime source of truth.
 
-Invalid score values fall back to defaults at runtime. An empty or fully unparseable allowlist makes the evaluator return `INVALID` (excluded from score aggregation).
+Invalid score values fall back to defaults at runtime. An empty or fully unparseable allowlist makes the evaluator return `INVALID` (excluded from score aggregation, except by the deprecated weighted-average algorithm, which still counts its trust and so lowers the combined score).
 
 ### Allowlist formats (IPv4 only)
 
@@ -34,7 +34,7 @@ Enter comma-separated entries in **IPv4 allowlist**:
 | Hyphen range | `10.0.0.1-10.0.0.255` |
 | CIDR | `10.0.0.0/8` |
 
-Invalid entries are ignored at runtime (WARN log). IPv6 is not supported; IPv4-mapped IPv6 clients (`::ffff:…`) are normalized when possible.
+Invalid entries are ignored at runtime (WARN log): host names, shortened addresses such as `192.168.1`, and `/0`. IPv6 is not supported; IPv4-mapped IPv6 clients (`::ffff:…`) are normalized when possible.
 
 ## Build
 

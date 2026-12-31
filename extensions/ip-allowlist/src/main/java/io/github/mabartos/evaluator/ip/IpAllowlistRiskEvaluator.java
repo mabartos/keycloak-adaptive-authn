@@ -30,6 +30,11 @@ public class IpAllowlistRiskEvaluator extends DeviceRiskEvaluator {
     }
 
     @Override
+    public boolean allowRetries() {
+        return false;
+    }
+
+    @Override
     public Risk evaluate(@Nonnull RealmModel realm) {
         return evaluateWithMatcher(allowlistMatcher(realm), realm);
     }

@@ -37,6 +37,14 @@ class IpAllowlistMatcherTest {
     }
 
     @Test
+    void ambiguousOrTooBroadEntriesAreRejected() {
+        for (var entry : List.of("192.168.1", "10", "192.168.1/24", "10/8", "localhost",
+                "10.0.0-10.0.0.5", "0.0.0.0/0")) {
+            assertThat(entry, IpAllowlistMatcher.isValidEntry(entry), is(false));
+        }
+    }
+
+    @Test
     void allInvalidEntriesProduceEmptyMatcher() {
         var matcher = IpAllowlistMatcher.fromEntries(List.of(
                 "not-an-ip",

@@ -36,11 +36,12 @@ final class CidrRange {
             return null;
         }
 
-        IPAddress network = IPAddress.parse(networkPart);
+        IPAddress network = IpAllowlistMatcher.parseIpv4Literal(networkPart);
         if (network == null || !network.isIPv4()) {
             return null;
         }
-        if (prefix < 0 || prefix > 32) {
+        // /0 would trust every address
+        if (prefix < 1 || prefix > 32) {
             return null;
         }
 
@@ -48,9 +49,7 @@ final class CidrRange {
             byte[] networkBytes = InetAddress.getByName(networkPart).getAddress();
             BigInteger networkValue = new BigInteger(1, networkBytes);
             int hostBits = 32 - prefix;
-            BigInteger hostMask = hostBits == 32
-                    ? BigInteger.ZERO
-                    : BigInteger.ONE.shiftLeft(hostBits).subtract(BigInteger.ONE);
+            BigInteger hostMask = BigInteger.ONE.shiftLeft(hostBits).subtract(BigInteger.ONE);
             BigInteger networkMask = hostMask.not().and(BigInteger.ONE.shiftLeft(32).subtract(BigInteger.ONE));
 
             BigInteger startValue = networkValue.and(networkMask);

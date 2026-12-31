@@ -88,7 +88,7 @@ public final class IpAllowlistEvaluatorConfig {
             var score = Risk.Score.valueOf(value.trim().toUpperCase());
             return score == Risk.Score.INVALID ? null : score;
         } catch (IllegalArgumentException e) {
-            logger.tracef("Invalid risk score realm attribute '%s', using default", value);
+            logger.warnf("Invalid risk score realm attribute '%s', using default", value);
             return null;
         }
     }
