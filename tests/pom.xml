@@ -30,6 +30,12 @@
             <version>${project.version}</version>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>io.github.mabartos</groupId>
+            <artifactId>keycloak-adaptive-ext-trusted-device</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
 
         <!-- TESTING -->
         <dependency>
