@@ -71,7 +71,7 @@
                             <goal>wget</goal>
                         </goals>
                         <configuration>
-                            <url>https://github.com/maxmind/MaxMind-DB/raw/main/test-data/GeoLite2-City-Test.mmdb</url>
+                            <url>https://github.com/maxmind/MaxMind-DB/raw/198652905dcb054dc5f61814f9c150fa0a1460db/test-data/GeoLite2-City-Test.mmdb</url>
                             <outputDirectory>${project.build.testOutputDirectory}/maxmind</outputDirectory>
                             <outputFileName>GeoLite2-City-Test.mmdb</outputFileName>
                             <followRedirects>true</followRedirects>

@@ -100,17 +100,17 @@ public final class MaxMindDatabaseDownloader {
                     Files.size(targetPath),
                     targetPath);
             return true;
-        } catch (IOException | InterruptedException e) {
+        } catch (IOException e) {
             log.errorf(e, "MaxMind database download failed (source=%s)", source);
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
             return false;
         } finally {
             try {
                 Files.deleteIfExists(tmpPath);
             } catch (IOException e) {
                 log.warnf(e, "Failed to delete temporary MaxMind database %s", tmpPath);
-            }
-            if (Thread.currentThread().isInterrupted()) {
-                Thread.currentThread().interrupt();
             }
         }
     }

@@ -1,5 +1,6 @@
 package io.github.mabartos.context.location.geoip;
 
+import org.keycloak.quarkus.runtime.Environment;
 import org.keycloak.quarkus.runtime.configuration.Configuration;
 
 import java.nio.file.Path;
@@ -84,7 +85,7 @@ public final class AdaptiveConfig {
     }
 
     private static Path defaultMaxMindDbPath() {
-        String dataDir = getOptionalValue("kc.data-dir").orElse(System.getProperty("java.io.tmpdir"));
+        String dataDir = Environment.getDataDir().orElse(System.getProperty("java.io.tmpdir"));
         return Path.of(dataDir, "adaptive-authn", "geolite2", "GeoLite2-City.mmdb");
     }
 

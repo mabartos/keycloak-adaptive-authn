@@ -66,13 +66,29 @@ public final class MaxMindDatabaseManager {
             return thread;
         });
 
-        refreshIfStale();
-        long intervalMs = refreshInterval.toMillis();
-        scheduler.scheduleWithFixedDelay(this::refreshIfStale, intervalMs, intervalMs, TimeUnit.MILLISECONDS);
+        // Serve the existing file at once; downloads run in the background so they never delay Keycloak's startup.
+        openReader(dbPath);
+        scheduler.scheduleWithFixedDelay(
+                this::refreshQuietly, 0, checkPeriod(refreshInterval).toMillis(), TimeUnit.MILLISECONDS);
         log.infof(
                 "MaxMind database manager started (path=%s, refreshInterval=%s)",
                 dbPath,
                 refreshInterval);
+    }
+
+    /** Checks more often than the refresh interval, so a failed or late download is retried within the hour. */
+    static Duration checkPeriod(Duration refreshInterval) {
+        Duration hour = Duration.ofHours(1);
+        return refreshInterval.compareTo(hour) < 0 ? refreshInterval : hour;
+    }
+
+    /** An exception escaping a scheduled task would silently cancel every later run. */
+    private void refreshQuietly() {
+        try {
+            refreshIfStale();
+        } catch (RuntimeException e) {
+            log.error("MaxMind database refresh failed", e);
+        }
     }
 
     public synchronized void shutdown() {

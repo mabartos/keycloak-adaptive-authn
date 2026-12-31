@@ -43,7 +43,7 @@ Configuration is done exclusively through environment variables. Set them on you
 | `KC_ADAPTIVE_MAXMIND_ACCOUNT_ID` | MaxMind account ID | For official MaxMind download | _(none)_ |
 | `KC_ADAPTIVE_MAXMIND_LICENSE_KEY` | MaxMind license key | For official MaxMind download | _(none)_ |
 | `KC_ADAPTIVE_MAXMIND_DB_REFRESH_INTERVAL` | ISO-8601 duration between GeoLite2-City refreshes | No | `PT7D` |
-| `KC_ADAPTIVE_MAXMIND_DB_PATH` | Local path for `GeoLite2-City.mmdb` | No | `{kc.data-dir}/adaptive-authn/geolite2/GeoLite2-City.mmdb` |
+| `KC_ADAPTIVE_MAXMIND_DB_PATH` | Local path for `GeoLite2-City.mmdb` | No | `<keycloak home>/data/adaptive-authn/geolite2/GeoLite2-City.mmdb` |
 
 **Resolver ids:**
 
@@ -99,11 +99,12 @@ docker run ... \
 
 When `maxmind` is listed in `KC_ADAPTIVE_LOCATION_PROVIDERS`:
 
-1. On Keycloak startup, the extension checks for a local `GeoLite2-City.mmdb` at `KC_ADAPTIVE_MAXMIND_DB_PATH` (or the default under `kc.data-dir`).
+1. On Keycloak startup (in the background, without delaying it), the extension checks for a local `GeoLite2-City.mmdb` at `KC_ADAPTIVE_MAXMIND_DB_PATH` (or the default under `kc.data-dir`).
 2. If the file is missing or older than `KC_ADAPTIVE_MAXMIND_DB_REFRESH_INTERVAL`, it downloads a fresh copy:
    - **Official** (both `KC_ADAPTIVE_MAXMIND_ACCOUNT_ID` and `KC_ADAPTIVE_MAXMIND_LICENSE_KEY` set): from `download.maxmind.com`
    - **Mirror** (no credentials): from the P3TERX GitHub repository
-3. A background task re-checks and refreshes the database on the configured interval.
+3. A background task re-checks every hour (or every refresh interval if shorter), so a failed download is retried.
+   Until the first download succeeds, `maxmind` returns no location and the next resolver is tried.
 
 GeoLite2-City is updated by MaxMind twice weekly (Tuesday and Friday). The default refresh interval of 7 days keeps the database current within the EULA's 30-day requirement.
 

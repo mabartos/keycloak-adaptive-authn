@@ -22,6 +22,12 @@ class MaxMindDatabaseManagerTest {
     }
 
     @Test
+    void checkPeriod_isCappedToOneHour() {
+        assertThat(MaxMindDatabaseManager.checkPeriod(Duration.ofDays(7)), is(Duration.ofHours(1)));
+        assertThat(MaxMindDatabaseManager.checkPeriod(Duration.ofMinutes(5)), is(Duration.ofMinutes(5)));
+    }
+
+    @Test
     void openReader_loadsExistingDatabase(@TempDir Path tempDir) throws Exception {
         MaxMindTestFixtures.assumeTestDatabasePresent();
         Path testDb = MaxMindTestFixtures.testDatabasePath();
