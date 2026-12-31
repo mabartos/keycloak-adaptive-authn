@@ -81,12 +81,15 @@ For more information and setup, see the <a href="docs/ai-engine-integration.md">
 
 ## Supported Keycloak Versions
 
-| Keycloak Version | Supported |
-|------------------|-----------|
-| 26.7.x           | Yes       |
-| 26.6.x           | Yes       |
-| 26.5.x           | Testing ended June 2026 |
-| main (nightly)   | Yes       |
+| Keycloak Version | Supported                   |
+|------------------|-----------------------------|
+| 26.8.x           | Yes                         |
+| 26.7.x           | Testing ended December 2026 |
+| 26.6.x           | Yes                         |
+| 26.5.x           | Testing ended June 2026     |
+| main (nightly)   | Yes                         |
+
+JDK 21 and JDK 25 are supported and tested in CI.
 
 ## Getting Started
 
