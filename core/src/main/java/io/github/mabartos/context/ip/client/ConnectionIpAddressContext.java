@@ -17,7 +17,6 @@
 package io.github.mabartos.context.ip.client;
 
 import io.github.mabartos.context.ip.IPAddress;
-import io.github.mabartos.context.DeviceContext;
 import jakarta.annotation.Nonnull;
 import org.keycloak.models.KeycloakContext;
 import org.keycloak.models.KeycloakSession;
@@ -25,26 +24,20 @@ import org.keycloak.models.RealmModel;
 
 import java.util.Optional;
 
-import static io.github.mabartos.context.ip.IpAddressUtils.FORWARDED_FOR_PATTERN;
-import static io.github.mabartos.context.ip.IpAddressUtils.IP_PATTERN;
-import static io.github.mabartos.context.ip.IpAddressUtils.getIpAddressFromHeader;
-
 /**
- * IP address obtained from the 'Forwarded' or 'X-Forwarded-For' headers
+ * Connection address, as resolved by Keycloak's proxy settings. Forwarding headers are never read here: any client can
+ * set them.
  */
-public class HeaderIpAddressContext extends IpAddressContext {
+public class ConnectionIpAddressContext extends IpAddressContext {
 
-    public HeaderIpAddressContext(KeycloakSession session) {
+    public ConnectionIpAddressContext(KeycloakSession session) {
         super(session);
     }
 
     @Override
     public Optional<IPAddress> initData(@Nonnull RealmModel realm) {
         return Optional.ofNullable(session.getContext())
-                .map(KeycloakContext::getRequestHeaders)
-                .map(headers -> getIpAddressFromHeader(headers, "Forwarded", FORWARDED_FOR_PATTERN)
-                        .or(() -> getIpAddressFromHeader(headers, "X-Forwarded-For", IP_PATTERN)))
-                .filter(Optional::isPresent)
-                .map(Optional::get);
+                .map(KeycloakContext::getConnection)
+                .map(connection -> IPAddress.parse(connection.getRemoteAddr()));
     }
 }

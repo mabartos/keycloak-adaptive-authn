@@ -20,7 +20,7 @@ import io.github.mabartos.context.DeviceContext;
 import io.github.mabartos.context.ip.IPAddress;
 import io.github.mabartos.context.UserContexts;
 import io.github.mabartos.context.ip.client.DeviceIpAddressContext;
-import io.github.mabartos.context.ip.client.HeaderIpAddressContext;
+import io.github.mabartos.context.ip.client.ConnectionIpAddressContext;
 import io.github.mabartos.context.ip.client.IpAddressContext;
 import io.github.mabartos.context.ip.client.TestIpAddressContext;
 import io.github.mabartos.context.location.AuthnSessionLocationContext;
@@ -71,7 +71,7 @@ public class ChainedUserContextTest {
      * The priority order should be:
      * 1. TestIpAddressContext (priority 999)
      * 2. DeviceIpAddressContext (priority 10)
-     * 3. HeaderIpAddressContext (priority 9)
+     * 3. ConnectionIpAddressContext (priority 9)
      */
     @Test
     @Order(1)
@@ -86,11 +86,18 @@ public class ChainedUserContextTest {
             assertThat(firstDelegate.isPresent(), is(true));
             assertThat(firstDelegate.get().getClass(), is(DeviceIpAddressContext.class));
 
-            // Header IP delegate
+            // Connection IP delegate
             var secondDelegate = firstDelegate.get().getDelegate();
             assertThat(secondDelegate.isPresent(), is(true));
-            assertThat(secondDelegate.get().getClass(), is(HeaderIpAddressContext.class));
+            assertThat(secondDelegate.get().getClass(), is(ConnectionIpAddressContext.class));
         });
+    }
+
+    @Test
+    @Order(2)
+    public void connectionAddressFallback() {
+        runOnServer.run(session -> assertEquals("127.0.0.1",
+                new ConnectionIpAddressContext(session).initData(session.getContext().getRealm()).orElseThrow().toString()));
     }
 
     @Test

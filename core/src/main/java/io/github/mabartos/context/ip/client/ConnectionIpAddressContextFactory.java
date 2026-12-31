@@ -19,12 +19,12 @@ package io.github.mabartos.context.ip.client;
 import io.github.mabartos.spi.context.UserContextFactory;
 import org.keycloak.models.KeycloakSession;
 
-public class HeaderIpAddressContextFactory implements UserContextFactory<IpAddressContext> {
-    public static final String PROVIDER_ID = "header-ip-address-context";
+public class ConnectionIpAddressContextFactory implements UserContextFactory<IpAddressContext> {
+    public static final String PROVIDER_ID = "connection-ip-address-context";
 
     @Override
-    public HeaderIpAddressContext create(KeycloakSession session) {
-        return new HeaderIpAddressContext(session);
+    public ConnectionIpAddressContext create(KeycloakSession session) {
+        return new ConnectionIpAddressContext(session);
     }
 
     @Override
