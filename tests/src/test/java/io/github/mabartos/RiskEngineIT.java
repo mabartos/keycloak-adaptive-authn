@@ -22,6 +22,10 @@ import org.keycloak.authentication.AuthenticationProcessor;
 import org.keycloak.authentication.Authenticator;
 import org.keycloak.authentication.AuthenticatorFactory;
 import org.keycloak.authentication.FlowStatus;
+import org.keycloak.common.util.Time;
+import org.keycloak.events.Event;
+import org.keycloak.events.EventStoreProvider;
+import org.keycloak.events.EventType;
 import org.keycloak.models.AuthenticationExecutionModel;
 import org.keycloak.models.AuthenticatorConfigModel;
 import org.keycloak.models.RealmModel;
@@ -48,6 +52,7 @@ import static io.github.mabartos.spi.evaluator.RiskEvaluator.EvaluationPhase.USE
 import static io.github.mabartos.spi.level.Risk.Score.HIGH;
 import static io.github.mabartos.spi.level.Risk.Score.MEDIUM;
 import static io.github.mabartos.spi.level.Risk.Score.NEGATIVE_LOW;
+import static io.github.mabartos.spi.level.Risk.Score.NONE;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.closeTo;
 import static org.hamcrest.Matchers.instanceOf;
@@ -91,6 +96,34 @@ class RiskEngineIT {
             assertThat(session.getTransactionManager().isActive(), is(true));
             assertThat(session.getTransactionManager().getRollbackOnly(), is(false));
             session.authenticationSessions().removeRootAuthenticationSession(realm, root);
+        });
+    }
+
+    @Test
+    void lastFailureIpMismatchExpiresAfterFifteenMinutes() {
+        runOnServer.run(session -> {
+            var realm = session.realms().getRealmByName("adaptive");
+            session.getContext().setRealm(realm);
+            session.setAttribute(IpAddressContext.class.getName(), "192.0.2.20");
+            var user = session.users().addUser(realm, "failure-ip-window");
+            var store = session.getProvider(EventStoreProvider.class);
+            var evaluator = session.getProvider(RiskEvaluator.class, LoginFailuresRiskEvaluatorFactory.PROVIDER_ID);
+
+            // Insert oldest first so each event becomes the latest failure.
+            for (int minutes : List.of(16, 15, 14)) {
+                var failure = new Event();
+                failure.setType(EventType.LOGIN_ERROR);
+                failure.setRealmId(realm.getId());
+                failure.setUserId(user.getId());
+                failure.setIpAddress("192.0.2.10");
+                failure.setTime(Time.currentTimeMillis() - Duration.ofMinutes(minutes).toMillis());
+                store.onEvent(failure);
+
+                evaluator.evaluateRisk(realm, user);
+                assertThat("Failure age in minutes: " + minutes, evaluator.getRisk().getScore(),
+                        is(minutes == 14 ? MEDIUM : NONE));
+            }
+            session.users().removeUser(realm, user);
         });
     }
 
