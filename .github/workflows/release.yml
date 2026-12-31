@@ -9,7 +9,11 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 1.0.0)'
+        description: 'Release version (e.g. 1.0.5)'
+        required: true
+        type: string
+      previous_version:
+        description: 'Existing release tag to compare against (e.g. 1.0.4)'
         required: true
         type: string
 
@@ -32,7 +36,48 @@ jobs:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install git-cliff
+        uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
+        with:
+          tool: git-cliff@2.14.2
+          fallback: none
+
+      - name: Generate release notes
+        env:
+          PREVIOUS_VERSION: ${{ inputs.previous_version }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${GITHUB_EVENT_NAME}" == push ]]; then
+            # Release tags can point to version commits outside the source branch.
+            PREVIOUS_VERSION=$(git -c versionsort.suffix=- tag --sort=-version:refname \
+              --list '[0-9]*.[0-9]*.[0-9]*' | \
+              awk -v version="${VERSION}" '$0 == version { found = 1; next } found == 1 { print; found = 2 }')
+          elif [[ -z "${PREVIOUS_VERSION}" || "${PREVIOUS_VERSION}" == "${VERSION}" ]]; then
+            echo '::error::previous_version must name a tag different from the release version.'
+            exit 1
+          fi
+
+          range=()
+          if [[ -n "${PREVIOUS_VERSION}" ]]; then
+            baseline_ref="refs/tags/${PREVIOUS_VERSION}"
+            if ! git show-ref --verify --quiet "${baseline_ref}" || \
+              ! baseline_commit=$(git rev-parse --verify --quiet "${baseline_ref}^{commit}"); then
+              echo '::error::previous_version must be an existing Git tag that points to a commit.'
+              exit 1
+            fi
+            printf 'Generating release notes since tag %s\n' "${PREVIOUS_VERSION}"
+            range=("${baseline_commit}..HEAD")
+          fi
+
+          git-cliff --config .github/cliff.toml --offline --no-exec --output release-notes.md "${range[@]}"
+          if [[ ! -s release-notes.md ]]; then
+            echo 'No changes in this release.' > release-notes.md
+          fi
 
       - name: Set up JDK 21
         uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4
@@ -100,11 +145,13 @@ jobs:
           ls -la dist/
           (cd dist && cat *.sha256)
 
-      - name: Upload artifacts for release job
+      - name: Upload release notes and assets
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-assets
-          path: dist/
+          path: |
+            dist/
+            release-notes.md
 
   release:
     needs: build
@@ -116,27 +163,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
-          ref: ${{ github.ref }}
-
-      - name: Tag version commit
-        run: |
-          ./set-version.sh "${VERSION}"
-          git config user.name "${BOT_NAME}"
-          git config user.email "${BOT_EMAIL}"
-          git add -u
-          git commit -s -m "Set version to ${VERSION}"
-          git tag -f "${VERSION}"
-          git push origin "${VERSION}" --force
+          ref: ${{ github.sha }}
 
       - name: Download build artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-assets
-          path: dist
 
-      - name: Verify release assets
+      - name: Verify release notes and assets
         run: |
           set -euo pipefail
+          if [[ ! -s release-notes.md ]]; then
+            echo '::error::Generated release notes are missing or empty.'
+            exit 1
+          fi
           test -f dist/adaptive-authn-theme-${VERSION}.jar
           test -f dist/adaptive-realm-${VERSION}.json
           test -f dist/keycloak-adaptive-authn-${VERSION}.jar
@@ -148,11 +188,21 @@ jobs:
           fi
           printf '%s\n' "${ext_jars[@]}"
 
+      - name: Tag version commit
+        run: |
+          ./set-version.sh "${VERSION}"
+          git config user.name "${BOT_NAME}"
+          git config user.email "${BOT_EMAIL}"
+          git add -u
+          git commit -s -m "Set version to ${VERSION}"
+          git tag -f "${VERSION}"
+          git push origin "${VERSION}" --force
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ env.VERSION }}
           name: ${{ env.VERSION }}
-          generate_release_notes: true
+          body_path: release-notes.md
           files: |
             dist/*
