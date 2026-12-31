@@ -101,10 +101,11 @@ public class LogOddsRiskAlgorithm implements RiskScoreAlgorithm {
             return ResultRisk.invalid("No valid evaluators found for this phase");
         }
 
-        // Calculate trust-weighted evidence sum
+        // Apply flow adjustments after weighting each evaluator's evidence by trust.
         var trustWeightedEvidenceSum = filteredResults.stream()
                 .filter(eval -> valuesMapper.isValid(eval.risk()))
-                .mapToDouble(eval -> valuesMapper.getRiskValue(eval.risk()).get() * eval.trust())
+                .mapToDouble(eval -> EvaluatorInfluence.adjust(storedRiskProvider, phase, eval.evaluatorId(),
+                        valuesMapper.getRiskValue(eval.risk()).orElseThrow() * eval.trust()))
                 .sum();
 
         // Apply logistic transformation: P(fraud) = 1 / (1 + exp(-(evidence + bias)))
