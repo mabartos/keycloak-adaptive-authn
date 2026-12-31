@@ -171,6 +171,7 @@ public class DefaultVTRiskEngine extends AbstractRiskEngine {
                                     // Fresh references from ISPN cache bound to session 's'
                                     var freshRealm = s.realms().getRealm(realm.getId());
                                     var freshUser = knownUser != null ? s.users().getUserById(freshRealm, knownUser.getId()) : null;
+                                    freshUser = FederatedStorageUserModelDelegate.wrapIfNeeded(freshUser, s, freshRealm);
 
                                     executeEvaluator(evaluator, freshRealm, freshUser, retries, results);
                                     completedEvaluators.put(evaluator, true);
