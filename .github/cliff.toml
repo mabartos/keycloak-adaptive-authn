@@ -1,0 +1,23 @@
+[changelog]
+body = """
+{% for group, commits in commits | group_by(attribute="group") %}\
+### {{ group }}
+
+{% for commit in commits %}\
+- {{ commit.message | split(pat="\\n") | first | trim }}
+{% endfor %}
+{% endfor %}\
+"""
+trim = true
+
+[git]
+conventional_commits = true
+filter_unconventional = false
+commit_parsers = [
+    { message = '^Set version (to )?[0-9]', skip = true },
+    { message = '^feat[(:!]', group = 'Features' },
+    { message = '^fix[(:!]', group = 'Fixes' },
+    { message = '.*', group = 'Changes' },
+]
+# Keep the selected range in a single release body, even if it spans multiple tags.
+tag_pattern = '^$'
