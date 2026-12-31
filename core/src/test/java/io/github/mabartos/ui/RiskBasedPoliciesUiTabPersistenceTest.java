@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.keycloak.component.ComponentModel;
 import org.keycloak.component.ComponentValidationException;
 import org.keycloak.models.RealmModel;
+import org.keycloak.provider.ProviderConfigProperty;
 
 import java.lang.reflect.Field;
 import java.util.HashMap;
@@ -488,6 +489,42 @@ class RiskBasedPoliciesUiTabPersistenceTest {
     }
 
     @Test
+    void preservesAdditionalSettingWithoutDefaultOnCreateAndUpdate() throws Exception {
+        var key = "preferred-browser";
+        configureBrowserSettingWithoutDefault(key);
+        var created = tabComponent(Map.of(key, "Firefox"));
+
+        tab.validateConfiguration(null, realm, created);
+        assertEquals("Firefox", created.get(key));
+        created.setId("risk-tab");
+        tab.onCreate(null, realm, created);
+        assertEquals("Firefox", realmAttributes.get(key));
+
+        realm = realmBackedBy(realmAttributes, Map.of("risk-tab", created), List.of(created));
+        var updated = tabComponent(Map.of(key, "Chrome"));
+        updated.setId("risk-tab");
+        tab.validateConfiguration(null, realm, updated);
+        tab.onUpdate(null, realm, created, updated);
+        assertEquals("Chrome", realmAttributes.get(key));
+    }
+
+    @Test
+    void validateConfiguration_prefersRealmValueOverUnchangedAdditionalSetting() throws Exception {
+        var key = "preferred-browser";
+        configureBrowserSettingWithoutDefault(key);
+        realmAttributes.put(key, "Chrome");
+        var persisted = tabComponent(Map.of(key, "Firefox"));
+        persisted.setId("risk-tab");
+        realm = realmBackedBy(realmAttributes, Map.of("risk-tab", persisted), List.of(persisted));
+        var model = tabComponent(Map.of(key, "Firefox"));
+        model.setId("risk-tab");
+
+        tab.validateConfiguration(null, realm, model);
+
+        assertEquals("Chrome", model.get(key));
+    }
+
+    @Test
     void validateConfiguration_discardsStaleModelTtlWhenNoRealmAttribute() throws Exception {
         var factory = new KnownLocationRiskEvaluatorFactory();
         injectFactories(tab, List.of(factory));
@@ -500,6 +537,17 @@ class RiskBasedPoliciesUiTabPersistenceTest {
         tab.validateConfiguration(null, realm, model);
 
         assertEquals(String.valueOf(KnownLocationContext.DEFAULT_TTL_DAYS), model.get(KnownLocationContext.TTL_DAYS_CONFIG));
+    }
+
+    private void configureBrowserSettingWithoutDefault(String key) throws Exception {
+        var factory = new BrowserRiskEvaluatorFactory() {
+            @Override
+            public List<ProviderConfigProperty> getAdditionalAdminConfigProperties() {
+                return List.of(new ProviderConfigProperty(key, "Preferred browser", null,
+                        ProviderConfigProperty.STRING_TYPE, null));
+            }
+        };
+        injectFactories(tab, List.of(factory));
     }
 
     private static ComponentModel componentModel(Map<String, String> entries) {

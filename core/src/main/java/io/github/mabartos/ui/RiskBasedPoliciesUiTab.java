@@ -275,7 +275,13 @@ public class RiskBasedPoliciesUiTab implements UiTabProvider, UiTabProviderFacto
         getConfigProperties().forEach(prop -> {
             var key = prop.getName();
             var realmValue = realm.getAttribute(key);
-            if (isRealmSourcedEvaluatorSetting(key) || isAdditionalAdminConfigKey(key)) {
+            var additionalSetting = isAdditionalAdminConfigKey(key);
+            if (additionalSetting && persisted == null && StringUtil.isBlank(realmValue)
+                    && StringUtil.isNotBlank(model.get(key))) {
+                logger.tracef("Keeping first-save additional evaluator setting '%s' = '%s'", key, model.get(key));
+                return;
+            }
+            if (isRealmSourcedEvaluatorSetting(key) || additionalSetting) {
                 applyRealmSourcedEvaluatorSettingHydration(model, persisted, key, realmValue);
                 return;
             }
