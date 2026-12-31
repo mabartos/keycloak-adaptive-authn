@@ -12,31 +12,32 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - keycloak-version: 999.0.0-SNAPSHOT
+        java-version: [21, 25]
+        keycloak:
+          - version: 999.0.0-SNAPSHOT
             build-args: ""
             test-args: -Dkeycloak.version=999.0.0-SNAPSHOT
-          - keycloak-version: 26.8.4
+          - version: 26.8.4
             build-args: -Pdist-maven -Dkeycloak.version=26.8.4
             test-args: -Dkeycloak.version=26.8.4
-          - keycloak-version: 26.6.4
+          - version: 26.6.4
             build-args: -Pdist-maven -Dkeycloak.version=26.6.4 -Dkeycloak.test.realm.source=legacy -Dssf.skip
             test-args: -Dkeycloak.version=26.6.4 -Dkeycloak.test.realm.source=legacy -Dssf.skip
 
-    name: Keycloak ${{ matrix.keycloak-version }}
+    name: Keycloak ${{ matrix.keycloak.version }} / JDK ${{ matrix.java-version }}
     steps:
     - uses: actions/checkout@v4
 
-    - name: Set up JDK 21
+    - name: Set up JDK ${{ matrix.java-version }}
       uses: actions/setup-java@v4
       with:
-        java-version: '21'
+        java-version: ${{ matrix.java-version }}
         distribution: 'temurin'
         cache: maven
 
     - name: Build core and extensions
       # maven.test.skip (not skipTests): tests compile later with test-args (version may differ from build)
-      run: ./mvnw clean install -Dmaven.test.skip=true -Pbuild-distribution ${{ matrix.build-args }}
+      run: ./mvnw clean install -Dmaven.test.skip=true -Pbuild-distribution ${{ matrix.keycloak.build-args }}
 
     - name: Verify extension artifacts
       run: |
@@ -50,16 +51,16 @@ jobs:
         printf '%s\n' "${jars[@]}"
 
     - name: Copy extensions to distribution
-      run: ./mvnw -f core exec:exec@copy-extensions ${{ matrix.test-args }}
+      run: ./mvnw -f core exec:exec@copy-extensions ${{ matrix.keycloak.test-args }}
 
     - name: Test execute 'build' command
-      run: ./mvnw -f core exec:exec@build ${{ matrix.test-args }}
+      run: ./mvnw -f core exec:exec@build ${{ matrix.keycloak.test-args }}
 
     - name: Unit tests (core)
-      run: ./mvnw -f core test ${{ matrix.test-args }}
+      run: ./mvnw -f core test ${{ matrix.keycloak.test-args }}
 
     - name: Unit tests (extensions)
-      run: ./mvnw -f extensions test ${{ matrix.test-args }}
+      run: ./mvnw -f extensions test ${{ matrix.keycloak.test-args }}
 
     - name: Integration tests
-      run: ./mvnw -f tests test ${{ matrix.test-args }}
+      run: ./mvnw -f tests test ${{ matrix.keycloak.test-args }}
