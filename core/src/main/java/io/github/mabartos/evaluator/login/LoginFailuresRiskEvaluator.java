@@ -167,16 +167,17 @@ public class LoginFailuresRiskEvaluator extends AbstractRiskEvaluator {
                 .filter(e -> e.getTime() >= recentWindowStart)
                 .count();
 
-        var resultRisk = Risk.of(NONE);
-
         // Number of recent failures
-        resultRisk = resultRisk.max(getRiskLoginFailures(recentFailures));
+        var resultRisk = getRiskLoginFailures(recentFailures);
 
         // Time since last failure
-        resultRisk = resultRisk.max(getRiskLastFailureTime(lastFailure.getTime()));
+        var lastFailureRisk = getRiskLastFailureTime(lastFailure.getTime());
+        resultRisk = resultRisk.max(lastFailureRisk);
 
-        // IP address check
-        resultRisk = resultRisk.max(getRiskLastIP(realm, knownUser, lastFailure.getIpAddress()));
+        // Only compare IP addresses while the last failure is still recent.
+        if (lastFailureRisk.getScore() != NONE) {
+            resultRisk = resultRisk.max(getRiskLastIP(realm, knownUser, lastFailure.getIpAddress()));
+        }
 
         // If risk is HIGH or VERY_HIGH, check if the current IP is a known successful login IP.
         // This prevents DoS attacks where an attacker floods failures to block a legitimate user.
