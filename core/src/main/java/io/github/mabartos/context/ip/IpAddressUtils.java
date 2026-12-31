@@ -17,7 +17,6 @@
 package io.github.mabartos.context.ip;
 
 import io.github.mabartos.context.device.DeviceRepresentationContext;
-import jakarta.ws.rs.core.HttpHeaders;
 import org.keycloak.common.util.CollectionUtil;
 import org.keycloak.models.RealmModel;
 import org.keycloak.representations.account.DeviceRepresentation;
@@ -32,7 +31,6 @@ import java.util.regex.Pattern;
 public class IpAddressUtils {
 
     public static final Pattern IP_PATTERN = Pattern.compile("(\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3})");
-    public static final Pattern FORWARDED_FOR_PATTERN = Pattern.compile("for=([^;]+)");
 
     public static boolean isInRange(RealmModel realm, DeviceRepresentationContext context, List<String> list) {
         if (CollectionUtil.isEmpty(list)) throw new IllegalArgumentException("Cannot parse IP Address");
@@ -68,26 +66,5 @@ public class IpAddressUtils {
 
     public static Optional<IPAddress> getIpAddress(String ipAddress) {
         return Optional.ofNullable(IPAddress.parse(ipAddress));
-    }
-
-    private static IPAddress parseForwardedHeader(String header, Pattern pattern) {
-        Matcher matcher = pattern.matcher(header);
-        if (matcher.find()) {
-            var ip = IpAddressUtils.getIpAddress(matcher.group(1));
-            if (ip.isPresent()) {
-                return ip.get();
-            }
-        }
-        return null;
-    }
-
-    public static Optional<IPAddress> getIpAddressFromHeader(HttpHeaders headers, String headerName, Pattern pattern) {
-        return Optional.ofNullable(headers.getRequestHeader(headerName))
-                .flatMap(h -> h.stream().findFirst())
-                .map(h -> List.of(h.split(",")))
-                .stream()
-                .flatMap(Collection::stream)
-                .findFirst()
-                .map(f -> parseForwardedHeader(f, pattern));
     }
 }

@@ -16,6 +16,8 @@ Or via environment variable:
 KC_FEATURES=declarative-ui
 ```
 
+Behind a reverse proxy, also configure [`proxy-headers`](https://www.keycloak.org/server/reverseproxy): the client IP used by the risk engine is the connection address Keycloak resolves. Forwarding headers are not read directly.
+
 ### 2. Events Configuration
 
 The extension relies on login events to track authentication attempts and compute risk scores.
